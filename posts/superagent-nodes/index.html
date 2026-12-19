@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<title>给 superagent 接管局域网 Mac 集群：本地只留大脑，重活全丢给算力节点 — fatbruin</title>
+<meta name="description" content="把闲置 Mac 拧成一股算力集群，交由 superagent 统一调度。Release 构建、iOS 27 适配、Ad-Hoc 打包乃至受控的 Claude 自动改代码全部离机并行；私钥签名下发、人工把关推送、全链路 Trace 实时追踪。"><meta property="og:type" content="article"><meta property="og:site_name" content="fatbruin"><meta property="og:title" content="给 superagent 接管局域网 Mac 集群：本地只留大脑，重活全丢给算力节点"><meta property="og:description" content="把闲置 Mac 拧成一股算力集群，交由 superagent 统一调度。Release 构建、iOS 27 适配、Ad-Hoc 打包乃至受控的 Claude 自动改代码全部离机并行；私钥签名下发、人工把关推送、全链路 Trace 实时追踪。"><meta property="og:url" content="https://www.umuer.com/posts/superagent-nodes/"><meta property="og:image" content="https://www.umuer.com/og.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image"><link rel="canonical" href="https://www.umuer.com/posts/superagent-nodes/">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Noto+Serif+SC:wght@400;600&family=Noto+Sans+SC:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="alternate" type="application/rss+xml" title="fatbruin" href="/rss.xml">
+<script>(function(){var n=null;try{n=localStorage.getItem('fatbruin-night')}catch(e){}var h=new Date().getHours();if(n?n==='1':(h>=19||h<6))document.documentElement.classList.add('night')})()</script>
+<style>@view-transition{navigation:auto}</style><script>/* 一镜到底:小屋、星图、文章之间的跨页过渡(View Transitions。Chrome 126+ / Safari 18.2+,其他浏览器照常跳转)。
+   build.js 把本文件内联进首页、文章页、星图页的 <head>,必须赶在首帧之前注册 pagereveal。
+   只认四段镜头,其余跳转一律跳过过渡、保持原样:
+     ascend   小屋 → 星图  镜头上摇:小屋沉下去,夜空降下来;点的是流星落下的那颗星时,它一路飞到星图里最早一篇的位置
+     descend  星图 → 小屋  反过来
+     dive     星图 → 文章  朝选中的星推近,文章以它为圆心像望远镜的视野一样展开
+     surface  文章 → 星图  浏览器返回时,文章收回成那颗星。首页上方那片天(/#stars)也是星图,一样适用
+   旧页面在点击时写一条记录(后退 / 前进没有点击,就在 pageswap 里按目标地址推断),新页面在 pagereveal 里读出来决定怎么播。
+   动画写在 base.css(首页 / 文章页)和 stars.html(星图)里,按 html.vt-<镜头> 类生效 */
+(function () {
+  var KEY = 'fatbruin-vt', root = document.documentElement;
+  var icon = document.querySelector('link[rel=icon]');
+  var BASE = icon ? new URL('.', icon.href).pathname : '/';
+  var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var FITS = { ascend: ['stars'], descend: ['home'], dive: ['post'], surface: ['stars', 'home'] };
+  function kindOf(path) {
+    if (path.indexOf(BASE) !== 0) return '';
+    var rest = path.slice(BASE.length);
+    if (rest === '' || rest === 'index.html') return 'home';
+    if (/^stars\/(index\.html)?$/.test(rest)) return 'stars';
+    if (/^posts\/[^/]+\/(index\.html)?$/.test(rest)) return 'post';
+    return '';
+  }
+  var here = kindOf(location.pathname);
+  function read() { try { return JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch (e) { return null; } }
+  function fresh(r) { return r && Date.now() - r.t < 6000 ? r : null; }
+  function note(r) { r.t = Date.now(); try { sessionStorage.setItem(KEY, JSON.stringify(r)); } catch (e) {} }
+  // 推近 / 拉远的圆心,以及圆要张多大才能盖满屏幕(镜框按 400px 直径画,放大倍数随之算出)
+  function setVars(x, y) {
+    var R = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)) + 60;
+    root.style.setProperty('--vt-x', x + 'px');
+    root.style.setProperty('--vt-y', y + 'px');
+    root.style.setProperty('--vt-R', R + 'px');
+    root.style.setProperty('--vt-s', ((R - 28) / 200).toFixed(3));
+  }
+  window.fatbruinVT = {
+    note: note, setVars: setVars, here: here,
+    read: function () { return fresh(read()); },
+    // 本页这次导航带来的镜头(pagereveal 之前就能看,页面脚本据此准备首帧)
+    peek: function () { var r = fresh(read()); return r && r.to === location.pathname ? r : null; },
+  };
+  addEventListener('pageswap', function (e) {
+    var url = e.viewTransition && e.activation && e.activation.entry && e.activation.entry.url;
+    if (!url) return;
+    var to = new URL(url), path = to.pathname, r = fresh(read());
+    if (r && r.to === path) return;
+    var there = kindOf(path), sky = there === 'stars' || (there === 'home' && to.hash === '#stars');
+    var k = here === 'home' && there === 'stars' ? 'ascend' : here === 'stars' && there === 'home' ? 'descend' : here === 'post' && sky ? 'surface' : '';
+    if (k) note({ k: k, to: path });
+  });
+  addEventListener('pagereveal', function (e) {
+    var vt = e.viewTransition, r = fresh(read()), k = r && r.to === location.pathname ? r.k : '';
+    try { sessionStorage.removeItem(KEY); } catch (err) {}
+    // 跳过过渡时 ready 会被拒绝,接住它,免得控制台报未处理的 Promise
+    if (vt) vt.ready.catch(function () {});
+    // 回到首页时它得是从往返缓存里原样回来的;重新加载的话首帧只有 loading 遮罩,不值得播
+    var cold = here === 'home' && !document.body.classList.contains('ready');
+    if (!vt || reduce || !FITS[k] || FITS[k].indexOf(here) < 0 || cold) {
+      if (vt) vt.skipTransition();
+      k = '';
+    }
+    if (k) {
+      root.classList.add('vt-' + k);
+      if (r.x != null) setVars(r.x, r.y);
+    }
+    // 页面脚本在这里补细节:星图放那颗飞来的星、对准返回的那颗星。
+    // 结果另存一份:不认 blocking="render" 的浏览器里,星图脚本可能在揭幕之后才跑,启动时自己来取
+    var detail = { kind: k, transition: k ? vt : null };
+    window.fatbruinVT.revealed = detail;
+    dispatchEvent(new CustomEvent('fatbruin:vt', { detail: detail }));
+    if (!k) return;
+    var ring = null;
+    if ((k === 'dive' || k === 'surface') && root.style.getPropertyValue('--vt-x')) {
+      ring = document.body.appendChild(document.createElement('div'));
+      ring.className = 'vt-lens';
+      ring.style.left = root.style.getPropertyValue('--vt-x');
+      ring.style.top = root.style.getPropertyValue('--vt-y');
+    }
+    vt.finished.finally(function () {
+      root.classList.remove('vt-' + k);
+      ['--vt-x', '--vt-y', '--vt-R', '--vt-s'].forEach(function (p) { root.style.removeProperty(p); });
+      if (ring) ring.remove();
+    });
+  });
+})();
+</script>
+<link rel="stylesheet" href="/styles/base.135363ff.css">
+<link rel="stylesheet" href="/styles/post.0bb29940.css"></head>
+<body class="post">
+<div id="scene"></div>
+<div class="topbar"><div class="navl"><a class="back" href="/#writing">← 回到小屋</a><a class="back nav-fallback" href="/posts/">全部文章 →</a></div><div class="brand">fat<span>bruin</span></div></div>
+<main><nav class="toc" aria-label="目录"><p class="toc-h">目录</p><ol><li class="l2"><a href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E8%A6%81%E6%8B%86%E5%87%BA%E5%8E%BB">为什么要拆出去</a></li><li class="l3"><a href="#%E6%A0%B8%E5%BF%83%E6%80%9D%E8%B7%AF">核心思路</a></li><li class="l2"><a href="#%E7%8E%B0%E5%9C%A8%E9%95%BF%E4%BB%80%E4%B9%88%E6%A0%B7">现在长什么样</a></li><li class="l3"><a href="#%E7%B3%BB%E7%BB%9F%E6%9E%B6%E6%9E%84%E4%B8%8E%E5%B7%A5%E4%BD%9C%E6%B5%81">系统架构与工作流</a></li><li class="l3"><a href="#%E8%8A%82%E7%82%B9%E6%9E%84%E6%88%90%E4%B8%8E%E5%BF%AB%E9%80%9F%E6%8E%A5%E5%85%A5">节点构成与快速接入</a></li><li class="l2"><a href="#%E8%8A%82%E7%82%B9%E8%83%BD%E5%B9%B2%E7%9A%84%E6%B4%BB">节点能干的活</a></li><li class="l3"><a href="#%E8%B7%91%E7%AD%BE%E8%BF%87%E5%90%8D%E7%9A%84%E8%84%9A%E6%9C%AC">跑签过名的脚本</a></li><li class="l3"><a href="#%E5%87%BA%E5%8C%85%EF%BC%8C%E7%94%A8%E7%9A%84%E6%97%B6%E5%80%99%E5%86%8D%E6%8B%89">出包，用的时候再拉</a></li><li class="l3"><a href="#%E8%AE%A9-claude-%E6%97%A0%E4%BA%BA%E5%80%BC%E5%AE%88%E6%94%B9%E4%BB%A3%E7%A0%81">让 Claude 无人值守改代码</a></li><li class="l2"><a href="#%E6%AF%8F%E4%B8%AA%E4%BB%BB%E5%8A%A1%E9%83%BD%E6%9F%A5%E5%BE%97%E5%88%B0">每个任务都查得到</a></li><li class="l3"><a href="#%E8%8A%82%E7%82%B9%E6%8B%93%E6%89%91%E4%B8%8E%E5%AE%9E%E6%97%B6%E7%8A%B6%E6%80%81">节点拓扑与实时状态</a></li><li class="l3"><a href="#%E5%85%A8%E9%93%BE%E8%B7%AF-trace-%E4%B8%8E%E5%AE%89%E5%85%A8%E7%AD%96%E7%95%A5%E5%AE%9E%E6%88%98%E5%9B%9E%E6%94%BE">全链路 Trace 与安全策略实战回放</a></li><li class="l3"><a href="#%E6%97%A5%E5%BF%97%E4%BF%9D%E7%95%99%E7%AD%96%E7%95%A5%E4%B8%8E%E8%8A%82%E7%82%B9%E6%9C%AC%E5%9C%B0%E9%9D%A2%E6%9D%BF">日志保留策略与节点本地面板</a></li><li class="l2"><a href="#%E8%90%BD%E5%9C%B0%E6%88%90%E6%95%88%E4%B8%8E%E5%A4%8D%E7%9B%98">落地成效与复盘</a></li></ol><a class="toc-all" href="/posts/">全部文章 →</a></nav><article id="art"><p class="meta"><span>2026.12.15</span><span>Agent</span><span>11 分钟</span></p><h1>给 superagent 接管局域网 Mac 集群：本地只留大脑，重活全丢给算力节点</h1><p class="sum">把闲置 Mac 拧成一股算力集群，交由 superagent 统一调度。Release 构建、iOS 27 适配、Ad-Hoc 打包乃至受控的 Claude 自动改代码全部离机并行；私钥签名下发、人工把关推送、全链路 Trace 实时追踪。</p><h2 id="%E4%B8%BA%E4%BB%80%E4%B9%88%E8%A6%81%E6%8B%86%E5%87%BA%E5%8E%BB" tabindex="-1">为什么要拆出去 <a class="anchor" href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E8%A6%81%E6%8B%86%E5%87%BA%E5%8E%BB">#</a></h2>
+<p><a href="/posts/personal-superagent/">上一篇</a>写过，superagent 是我本机上常驻的一个 Claude Code 会话，平时通过 Slack 私聊接活。跑了一个月，有件事越来越烦：所有重活都压在我这台电脑上。</p>
+<p>目前 iOS 工程完整编译一次需要 4～5 分钟，如果算上 Archive 和导出 IPA 包，整个流程往往超过 5 分钟。在此期间，本机风扇满载运转，系统响应明显卡顿，严重打断手头的开发节奏。</p>
+<p>与此同时，局域网内的闲置算力却没有被充分利用：</p>
+<ul>
+<li><strong>团队打包机</strong>：除了执行 Jenkins 的定时任务外，一天中大部分时间都处于闲置状态。</li>
+<li><strong>备用 Mac</strong>：近期专门用于 iOS 27 适配，代码托管在独立的 <code>dev-tech-upgrade</code> 分支，与 Release 主线完全隔离，天然适合独立构建。</li>
+</ul>
+<h3 id="%E6%A0%B8%E5%BF%83%E6%80%9D%E8%B7%AF" tabindex="-1">核心思路 <a class="anchor" href="#%E6%A0%B8%E5%BF%83%E6%80%9D%E8%B7%AF">#</a></h3>
+<p>将开发流程中的“决策”与“执行”进行物理隔离：</p>
+<ul>
+<li><strong>本机（控制端）</strong>：负责理解需求、任务调度以及人工确认。</li>
+<li><strong>局域网节点（执行端）</strong>：承接代码修改、全量编译、打包导出等高耗时、高负载的重活。</li>
+</ul>
+<h2 id="%E7%8E%B0%E5%9C%A8%E9%95%BF%E4%BB%80%E4%B9%88%E6%A0%B7" tabindex="-1">现在长什么样 <a class="anchor" href="#%E7%8E%B0%E5%9C%A8%E9%95%BF%E4%BB%80%E4%B9%88%E6%A0%B7">#</a></h2>
+<p><img src="/images/superagent-nodes/arch.jpg" alt="架构图：底部新增执行节点一层"></p>
+<p>图最下面那一层是这次加的。</p>
+<h3 id="%E7%B3%BB%E7%BB%9F%E6%9E%B6%E6%9E%84%E4%B8%8E%E5%B7%A5%E4%BD%9C%E6%B5%81" tabindex="-1">系统架构与工作流 <a class="anchor" href="#%E7%B3%BB%E7%BB%9F%E6%9E%B6%E6%9E%84%E4%B8%8E%E5%B7%A5%E4%BD%9C%E6%B5%81">#</a></h3>
+<p>整个调度系统采用经典的 Hub-Spoke（中心辐射）架构，通过本地进程串联起“会话端”与“远端算力”：</p>
+<ul>
+<li><strong>调度中心（Hub）</strong>：本机常驻的 Node 进程，由 LaunchAgent 守护。各执行节点通过 WebSocket 主动建连，Hub 负责节点筛选、任务下发与结果回收。</li>
+<li><strong>事件驱动回调</strong>：任务完成后，Hub 会向本地收件箱写入一条事件。会话端消费该事件（复用现有的 Jira 事件处理机制），最终将执行结果精准回传至对应的 Slack 线程。</li>
+<li><strong>任务命令行（<code>task.py</code>）</strong>：会话端统一的派活入口，封装了任务发布、取消、产物拉取及状态更新等全生命周期操作。</li>
+</ul>
+<h3 id="%E8%8A%82%E7%82%B9%E6%9E%84%E6%88%90%E4%B8%8E%E5%BF%AB%E9%80%9F%E6%8E%A5%E5%85%A5" tabindex="-1">节点构成与快速接入 <a class="anchor" href="#%E8%8A%82%E7%82%B9%E6%9E%84%E6%88%90%E4%B8%8E%E5%BF%AB%E9%80%9F%E6%8E%A5%E5%85%A5">#</a></h3>
+<p>目前集群接入了两台 Mac 节点，均由 launchd 守护进程并支持断线自动重连：</p>
+<ul>
+<li><code>buildmac</code>：团队共用打包机，承接常规构建。</li>
+<li><code>zhouchuanxiang-126225</code>：个人备用 Mac，专门负责独立分支（如 iOS 27 适配）的隔离编译。</li>
+</ul>
+<p>为了降低新机器的接入成本，节点注册被精简为三步：</p>
+<ol>
+<li>在控制台点击「注册节点」，生成专属安装命令（<code>curl ... | bash</code>）。</li>
+<li>在目标机器终端执行该命令，自动完成环境配置与服务拉起。</li>
+<li>回到控制台点击「批准」，节点即刻上线就绪。</li>
+</ol>
+<h2 id="%E8%8A%82%E7%82%B9%E8%83%BD%E5%B9%B2%E7%9A%84%E6%B4%BB" tabindex="-1">节点能干的活 <a class="anchor" href="#%E8%8A%82%E7%82%B9%E8%83%BD%E5%B9%B2%E7%9A%84%E6%B4%BB">#</a></h2>
+<h3 id="%E8%B7%91%E7%AD%BE%E8%BF%87%E5%90%8D%E7%9A%84%E8%84%9A%E6%9C%AC" tabindex="-1">跑签过名的脚本 <a class="anchor" href="#%E8%B7%91%E7%AD%BE%E8%BF%87%E5%90%8D%E7%9A%84%E8%84%9A%E6%9C%AC">#</a></h3>
+<p>为了防止局域网内节点被误执行或恶意注入任意指令，系统在执行层做了严格的权限收敛：</p>
+<ul>
+<li><strong>白名单机制</strong>：节点不接收任何自由拼接的 Shell 命令，仅允许执行本地 <code>scripts/</code> 目录下的预设脚本。</li>
+<li><strong>唯一信任源与非对称验签</strong>：所有脚本的唯一源头为本机的 <code>node/scripts/</code> 目录。下发前，Hub 会使用私钥对脚本进行签名；节点侧则使用安装时内置的公钥进行校验，验签不通过直接拒绝执行。</li>
+</ul>
+<p>目前 <code>scripts/</code> 目录下沉淀了两类脚本，覆盖高频研发构建与日常节点运维。</p>
+<p><strong>核心构建与发布</strong></p>
+<ul>
+<li><code>ios-build</code>：自动同步最新代码、执行 pod install 并编译真机目标，用于日常快速验证。</li>
+<li><code>ios-adhoc</code>：打包输出 Ad-Hoc 安装包，支持 CN、COM、JP、TW 四个区域，兼容 Release 与 Debug 双模式。</li>
+<li><code>ios-pick-push</code>：自动化 Cherry-pick 指定提交并触发验证编译；编译通过才推送至远端，失败则自动回滚至初始状态，保证远端分支洁净。</li>
+</ul>
+<p><strong>节点日常运维</strong></p>
+<p>涵盖签名证书巡检、Git 冗余垃圾清理、工作区强制重置（对齐远端）以及系统防休眠保活等辅助脚本。</p>
+<p><strong>一键分发与平滑升级</strong></p>
+<p>早期每次修改脚本或升级节点程序，都得手动跑到对应 Mac 前敲命令更新，折腾两次后直接补齐了自动化分发机制：</p>
+<ul>
+<li><strong>全量秒级同步</strong>：本地修改完成后，只需执行一次 <code>task.py push</code>，所有在线节点便会自动拉取最新脚本与程序。</li>
+<li><strong>任务无损重启</strong>：若检测到节点主程序本身有更新，节点不会粗暴中断当前构建，而是优雅等待手头正在运行的任务执行完毕后，再自动重启生效。</li>
+</ul>
+<h3 id="%E5%87%BA%E5%8C%85%EF%BC%8C%E7%94%A8%E7%9A%84%E6%97%B6%E5%80%99%E5%86%8D%E6%8B%89" tabindex="-1">出包，用的时候再拉 <a class="anchor" href="#%E5%87%BA%E5%8C%85%EF%BC%8C%E7%94%A8%E7%9A%84%E6%97%B6%E5%80%99%E5%86%8D%E6%8B%89">#</a></h3>
+<p>单个 IPA 安装包动辄上百兆，而在大多数构建验证场景下，我们关心的只是“能否编过”和“是否出包成功”，并不需要每次都把文件拖回本机。因此，系统在产物处理上做了存算分离、按需拉取的设计：</p>
+<ul>
+<li><strong>默认滞留节点</strong>：构建完成后，产物默认保存在执行节点本地，仅向 Slack 线程回传状态通知，避免无意义的局域网带宽占用。</li>
+<li><strong>指令触发回传</strong>：仅当需要真机安装或衔接下游自动化测试时，在线程中回复一句「拉包」，节点才会将产物传输回本机。实测局域网内回传一个 90MB 的 IPA 包仅需约 4 秒。</li>
+</ul>
+<p><strong>实战验证与容错表现</strong></p>
+<p>系统上线后，实际跑通了两轮典型研发任务，双节点并行推进，验证了整套流程的效率与安全性：</p>
+<ul>
+<li><strong>打包机（buildmac）</strong>：基于 <code>release_7.7.35</code> 分支构建 CN 区 Debug 包，构建完成后按需拉回本机并顺利安装至测试机。</li>
+<li><strong>备用节点（zhouchuanxiang-126225）</strong>：从 MR !1816 中 Cherry-pick 指定提交至 <code>dev-tech-upgrade</code> 分支，验证编译通过后自动推送远端，随后继续构建 CN 区 Release 包并落盘至 <code>~/Downloads</code>，无缝衔接后续自动化测试。</li>
+</ul>
+<h3 id="%E8%AE%A9-claude-%E6%97%A0%E4%BA%BA%E5%80%BC%E5%AE%88%E6%94%B9%E4%BB%A3%E7%A0%81" tabindex="-1">让 Claude 无人值守改代码 <a class="anchor" href="#%E8%AE%A9-claude-%E6%97%A0%E4%BA%BA%E5%80%BC%E5%AE%88%E6%94%B9%E4%BB%A3%E7%A0%81">#</a></h3>
+<p>除了承担编译打包任务，节点 2（zhouchuanxiang-126225）还登录了个人 Claude 账号，进一步解锁了远程改代码与自验证的能力。日常在 Slack 线程里只需一句自然语言指令即可触发：</p>
+<div class="cb"><span class="cb-l">plaintext</span><button class="cb-c" type="button" aria-label="复制代码">复制</button><pre><code class="language-plaintext">节点改 umu_ios dev-tech-upgrade 把 xxx 页面的导航栏适配 iOS 27 的新样式，真机目标编译通过
+</code></pre>
+</div><p>为了保证多任务并行且绝对不干扰我在该机器上的日常工作区，每个编码任务都遵循严格的环境隔离规范：</p>
+<ul>
+<li><strong>独立 Worktree 隔离</strong>：每次任务均从远端基础分支（Base Branch）新建独立的 Git Worktree，目录固定命名为 <code>&lt;仓库&gt;-sa-&lt;任务号&gt;</code>，对应分支为 <code>sa/&lt;任务id&gt;</code>，与节点上的个人主工作区物理隔离、互不触碰。</li>
+</ul>
+<p><strong>权限沙盒与人工把关闭环</strong></p>
+<p>让 AI 在远端无人值守地改代码和跑编译，核心前提是权限收口与变更可控：</p>
+<ul>
+<li><strong>非交互式执行与工具白名单</strong>：Claude 以 <code>-p --permission-mode dontAsk</code> 模式运行，可用工具集完全由 Hub 统一下发锁定——仅开放文件读写、只读查询命令、本地 Git 操作以及 xcodebuild、pod、flutter 等构建工具。</li>
+<li><strong>高危与外联黑名单</strong>：<code>git push</code>、<code>curl</code>、<code>ssh</code>、<code>glab</code> 以及所有联网工具均列入黑名单。任何越界操作会被当场拒绝，绝不弹出交互式确认框导致后台任务挂起。</li>
+<li><strong>整包签名与“先审后推”闭环</strong>：需求描述、目标仓库、基础分支及工具白名单会打包进行整体私钥签名，节点验签通过后才允许开工。代码修改与提交仅保留在节点本地；任务完成后由主会话向我汇报结果，经人工确认点头后，再派发 <code>ios-pick-push</code> 将指定提交推送至目标分支。</li>
+</ul>
+<p><strong>落地踩坑与安全加固</strong></p>
+<p>在打通远程 AI 编码的过程中，实际踩中并解决了两个隐蔽的配置与安全问题。</p>
+<ol>
+<li><strong>规避节点本地权限配置的干扰</strong>
+<ul>
+<li>现象：初期在本机测试时，发现 <code>git push</code> 确实被成功拦截，但排查后发现拦截动作其实来自本机 Claude 默认的 auto 模式，请求根本没有走到 Hub 下发的黑名单校验层。一旦切换到配置不同的新节点，安全策略就会失效。</li>
+<li>解法：在节点启动参数中强制写死 <code>--permission-mode dontAsk</code>，屏蔽节点本地的差异化权限策略，确保所有工具调用完全受控于 Hub 的集中式黑白名单。</li>
+</ul>
+</li>
+<li><strong>兼容 rtk 命令改写并封堵代理后门</strong>
+<ul>
+<li>现象：节点机器上配置了终端 Hook，会自动将 <code>git status</code> 等命令改写为 <code>rtk git status</code> 以压缩输出 Token。命令前缀一旦被改写，原本针对 <code>Bash(git status:*)</code> 的权限规则便会匹配失效。</li>
+<li>解法：在黑白名单规则中同时覆盖原生命令与 rtk 改写后的双份写法；同时顺手将 <code>rtk proxy</code> 加入黑名单，彻底封堵通过代理指令绕过权限校验的潜在后门。</li>
+</ul>
+</li>
+</ol>
+<h2 id="%E6%AF%8F%E4%B8%AA%E4%BB%BB%E5%8A%A1%E9%83%BD%E6%9F%A5%E5%BE%97%E5%88%B0" tabindex="-1">每个任务都查得到 <a class="anchor" href="#%E6%AF%8F%E4%B8%AA%E4%BB%BB%E5%8A%A1%E9%83%BD%E6%9F%A5%E5%BE%97%E5%88%B0">#</a></h2>
+<p>把编译和改代码交给局域网里的远程节点后，最怕的就是任务变成“黑盒”——跑没跑、卡在哪、有没有越权，全靠盲猜。为此，控制台专门新增了「节点」监控页，让远端算力的状态和每一步执行细节都清晰可见。</p>
+<h3 id="%E8%8A%82%E7%82%B9%E6%8B%93%E6%89%91%E4%B8%8E%E5%AE%9E%E6%97%B6%E7%8A%B6%E6%80%81" tabindex="-1">节点拓扑与实时状态 <a class="anchor" href="#%E8%8A%82%E7%82%B9%E6%8B%93%E6%89%91%E4%B8%8E%E5%AE%9E%E6%97%B6%E7%8A%B6%E6%80%81">#</a></h3>
+<p><img src="/images/superagent-nodes/nodes.jpg" alt="节点页：hub 和节点的连接状态，下面是选中节点的任务历史"></p>
+<ul>
+<li><strong>动态拓扑连线</strong>：页面上半部分直观展示 Hub 与各节点的实时连接状态——心跳正常呈绿色，延迟升高变黄，断开则变为红色虚线。</li>
+<li><strong>动效语义降噪</strong>：只有当节点正在执行任务时，连线才会呈现流动动画。早期版本在空闲时连线也会流动，容易给人“节点一直在满载运行”的误判，调整后“一动即有活”，视觉状态一目了然。</li>
+<li><strong>节点详情与历史</strong>：右侧面板展示选中节点的系统信息、已注册能力及当前正在运行的任务；下方列表则沉淀了该节点的历史任务记录。</li>
+</ul>
+<h3 id="%E5%85%A8%E9%93%BE%E8%B7%AF-trace-%E4%B8%8E%E5%AE%89%E5%85%A8%E7%AD%96%E7%95%A5%E5%AE%9E%E6%88%98%E5%9B%9E%E6%94%BE" tabindex="-1">全链路 Trace 与安全策略实战回放 <a class="anchor" href="#%E5%85%A8%E9%93%BE%E8%B7%AF-trace-%E4%B8%8E%E5%AE%89%E5%85%A8%E7%AD%96%E7%95%A5%E5%AE%9E%E6%88%98%E5%9B%9E%E6%94%BE">#</a></h3>
+<p>点开任意一条历史任务，即可进入完整的执行 Trace 视图：</p>
+<p><img src="/images/superagent-nodes/trace.jpg" alt="trace：一次只读冒烟任务的事件时间线和 Claude 每次工具调用"></p>
+<ul>
+<li><strong>端到端时间线</strong>：完整记录任务从发布、Hub 派发、节点接收、每一次工具调用（Tool Call）直到最终结束的精确时间戳。</li>
+<li><strong>原始日志与安全验证</strong>：上图展示的是节点 2 上一次只读冒烟任务的真实 Trace。在底部的原始输出中，可以清晰看到前文配置的黑名单策略正在生效——Claude 尝试调用 <code>rtk proxy grep</code> 时被当场拦截，随后自动回退改用内置的 Grep 工具顺利拿到结果。整次冒烟耗时 35 秒，花费 0.24 美元，工作区零改动。</li>
+</ul>
+<h3 id="%E6%97%A5%E5%BF%97%E4%BF%9D%E7%95%99%E7%AD%96%E7%95%A5%E4%B8%8E%E8%8A%82%E7%82%B9%E6%9C%AC%E5%9C%B0%E9%9D%A2%E6%9D%BF" tabindex="-1">日志保留策略与节点本地面板 <a class="anchor" href="#%E6%97%A5%E5%BF%97%E4%BF%9D%E7%95%99%E7%AD%96%E7%95%A5%E4%B8%8E%E8%8A%82%E7%82%B9%E6%9C%AC%E5%9C%B0%E9%9D%A2%E6%9D%BF">#</a></h3>
+<ul>
+<li><strong>存储与容量限制</strong>：所有任务的 Trace 记录默认保留 30 天，单个任务的原始输出上限为 5MB，兼顾排查溯源与磁盘空间控制。</li>
+<li><strong>节点本地监控面板</strong>：除了中心控制台，每台节点本机还在 <code>127.0.0.1:8793</code> 暴露了一个轻量级状态面板。当人刚好坐在那台 Mac 前时，无需切回主控端，直接打开本地端口就能查看它当前正在执行的任务。</li>
+</ul>
+<h2 id="%E8%90%BD%E5%9C%B0%E6%88%90%E6%95%88%E4%B8%8E%E5%A4%8D%E7%9B%98" tabindex="-1">落地成效与复盘 <a class="anchor" href="#%E8%90%BD%E5%9C%B0%E6%88%90%E6%95%88%E4%B8%8E%E5%A4%8D%E7%9B%98">#</a></h2>
+<p>这套远程执行架构跑通后，日常开发体验的改善立竿见影：</p>
+<ul>
+<li><strong>本机彻底释放</strong>：编译、出包全数卸载到远端节点，本机不再被高负载拖垮。我该写代码写代码，任务跑完后 Slack 线程里自然会冒出一条通知，开发心流不再被打断。</li>
+<li><strong>业务线物理隔离</strong>：打包机专注守住 release 线，节点 2 专门攻克 iOS 27 适配，各节点的任务仓库统一收敛在 <code>~/sa-work</code> 目录下，多线并行互不干扰。</li>
+<li><strong>AI 改代码进入“委派模式”</strong>：把改代码的活派出去，是整套系统最有意思的部分。iOS 27 适配中有大量边界清晰的小改动，现在只需写好需求 Brief 丢给节点 2，事后直接审查 Commit 和 Diff 即可。当然，实践下来也有一条朴素的体感：Brief 写得含糊，Claude 照样会交出一个含糊的结果，这一点跟协同开发的同事没什么两样。</li>
+<li><strong>安全护栏始终在线</strong>：效率提上来了，但边界一寸没松——节点能执行什么脚本，由本机私钥签名说了算；代码何时推送远端，必须经我人工点头；任务跑过的每一步操作，事后都有完整 Trace 随时可查。</li>
+</ul>
+<div class="pnav"><a class="l" href="/posts/superagent-goals/"><small>上一篇</small><b>节点住进一个 Claude：superagent 从派命令到派目标</b></a><a class="r" href="/posts/personal-superagent/"><small>下一篇</small><b>个人 superagent 的思考与实践</b></a></div></article></main>
+
+<div id="mascot" title="戳一下">
+  <div id="m-say"></div>
+  <button id="m-top" title="回到顶部" aria-label="回到顶部">↑</button>
+</div>
+<script type="module" src="/scene2d.js"></script>
+<script type="module" src="/mascot.js"></script>
+<script>
+addEventListener('keydown', function(e){
+  var P = {"prev":"/posts/superagent-goals/","next":"/posts/personal-superagent/"};
+  // 灯箱打开时 Esc 只关灯箱,方向键不翻页
+  var lb = document.querySelector('.lb');
+  if (lb) { if (e.key === 'Escape') lb.remove(); return; }
+  if (e.key === 'ArrowLeft'  && P.prev) location.href = P.prev;
+  if (e.key === 'ArrowRight' && P.next) location.href = P.next;
+  if (e.key === 'Escape') location.href = '/#writing';
+});
+</script>
+<script>
+// 大纲高亮:滚动容器是 #art(不是 window),直接按滚动位置算当前节最可靠
+(function(){
+  var toc = document.querySelector('.toc');
+  if (!toc) return;
+  var art = document.getElementById('art');
+  var links = [].slice.call(toc.querySelectorAll('a'));
+  var map = {};
+  // id 本身已是百分号编码,直接用原始 href 做 key,不要 decode
+  links.forEach(function(a){ map[a.getAttribute('href').slice(1)] = a; });
+  var heads = [].slice.call(art.querySelectorAll('h2[id],h3[id]'));
+  if (!heads.length) return;
+  var cur = null;
+
+  function paint(){
+    var top = art.getBoundingClientRect().top + 100;   // 判定线:卡片顶部下方 100px
+    var found = heads[0];
+    for (var i = 0; i < heads.length; i++){
+      if (heads[i].getBoundingClientRect().top <= top) found = heads[i]; else break;
+    }
+    // 已滚到底时强制选中最后一节,否则末节永远高亮不到
+    if (art.scrollTop + art.clientHeight >= art.scrollHeight - 4) found = heads[heads.length - 1];
+    if (found === cur) return;
+    cur = found;
+    links.forEach(function(a){ a.classList.remove('on'); });
+    var a = map[found.id];
+    if (!a) return;
+    a.classList.add('on');
+    var box = a.getBoundingClientRect(), tb = toc.getBoundingClientRect();
+    if (box.top < tb.top || box.bottom > tb.bottom) a.scrollIntoView({block:'nearest'});
+  }
+
+  var tick = false;
+  art.addEventListener('scroll', function(){
+    if (tick) return;
+    tick = true;
+    requestAnimationFrame(function(){ tick = false; paint(); });
+  }, {passive:true});
+
+  toc.addEventListener('click', function(e){
+    var a = e.target.closest('a'); if (!a) return;
+    var t = document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)));
+    if (!t) return;
+    e.preventDefault();
+    art.scrollTo({ top: art.scrollTop + t.getBoundingClientRect().top - art.getBoundingClientRect().top - 24, behavior:'smooth' });
+    history.replaceState(null, '', a.getAttribute('href'));
+  });
+  paint();
+})();
+</script>
+<script>
+// 图片灯箱:点正文图片或 Mermaid 图放大,点击 / Esc / 滚轮关闭
+document.getElementById('art').addEventListener('click', function(e){
+  var t = e.target.closest('img,.mm svg');
+  if (!t || t.closest('a')) return;
+  var lb = document.createElement('div'), c = t.cloneNode(true);
+  lb.className = 'lb';
+  if (c.tagName !== 'IMG') {
+    // SVG 没有固有的"原图尺寸",按视口等比放大
+    var r = t.getBoundingClientRect();
+    var k = Math.min(innerWidth * .92 / r.width, innerHeight * .9 / r.height);
+    c.style.width = r.width * k + 'px';
+    c.style.height = r.height * k + 'px';
+  }
+  lb.appendChild(c);
+  lb.onclick = lb.onwheel = function(){ lb.remove(); };
+  document.body.appendChild(lb);
+});
+</script>
+<script>
+// 代码块复制
+document.addEventListener('click', function(e){
+  var btn = e.target.closest('.cb-c');
+  if (!btn) return;
+  var pre = btn.parentElement.querySelector('pre');
+  if (!pre) return;
+  var text = pre.innerText;
+  var done = function(){
+    btn.textContent = '已复制'; btn.classList.add('ok');
+    setTimeout(function(){ btn.textContent = '复制'; btn.classList.remove('ok'); }, 1600);
+  };
+  // clipboard API 需要安全上下文(https 或 localhost),否则回退到 execCommand
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(done, fallback);
+  } else fallback();
+  function fallback(){
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.cssText = 'position:fixed;opacity:0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); done(); } catch (err) { btn.textContent = '复制失败'; }
+    document.body.removeChild(ta);
+  }
+});
+</script>
+</body></html>

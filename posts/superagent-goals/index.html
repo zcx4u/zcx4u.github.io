@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<title>节点住进一个 Claude：superagent 从派命令到派目标 — fatbruin</title>
+<meta name="description" content="执行节点上常驻一个 Claude，主会话只派目标；权限请求先过规则、再过目标代理，最后才到我；节点脚本改成节点自己维护的工具，按内容哈希审批。"><meta property="og:type" content="article"><meta property="og:site_name" content="fatbruin"><meta property="og:title" content="节点住进一个 Claude：superagent 从派命令到派目标"><meta property="og:description" content="执行节点上常驻一个 Claude，主会话只派目标；权限请求先过规则、再过目标代理，最后才到我；节点脚本改成节点自己维护的工具，按内容哈希审批。"><meta property="og:url" content="https://www.umuer.com/posts/superagent-goals/"><meta property="og:image" content="https://www.umuer.com/og.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image"><link rel="canonical" href="https://www.umuer.com/posts/superagent-goals/">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Noto+Serif+SC:wght@400;600&family=Noto+Sans+SC:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="alternate" type="application/rss+xml" title="fatbruin" href="/rss.xml">
+<script>(function(){var n=null;try{n=localStorage.getItem('fatbruin-night')}catch(e){}var h=new Date().getHours();if(n?n==='1':(h>=19||h<6))document.documentElement.classList.add('night')})()</script>
+<style>@view-transition{navigation:auto}</style><script>/* 一镜到底:小屋、星图、文章之间的跨页过渡(View Transitions。Chrome 126+ / Safari 18.2+,其他浏览器照常跳转)。
+   build.js 把本文件内联进首页、文章页、星图页的 <head>,必须赶在首帧之前注册 pagereveal。
+   只认四段镜头,其余跳转一律跳过过渡、保持原样:
+     ascend   小屋 → 星图  镜头上摇:小屋沉下去,夜空降下来;点的是流星落下的那颗星时,它一路飞到星图里最早一篇的位置
+     descend  星图 → 小屋  反过来
+     dive     星图 → 文章  朝选中的星推近,文章以它为圆心像望远镜的视野一样展开
+     surface  文章 → 星图  浏览器返回时,文章收回成那颗星。首页上方那片天(/#stars)也是星图,一样适用
+   旧页面在点击时写一条记录(后退 / 前进没有点击,就在 pageswap 里按目标地址推断),新页面在 pagereveal 里读出来决定怎么播。
+   动画写在 base.css(首页 / 文章页)和 stars.html(星图)里,按 html.vt-<镜头> 类生效 */
+(function () {
+  var KEY = 'fatbruin-vt', root = document.documentElement;
+  var icon = document.querySelector('link[rel=icon]');
+  var BASE = icon ? new URL('.', icon.href).pathname : '/';
+  var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var FITS = { ascend: ['stars'], descend: ['home'], dive: ['post'], surface: ['stars', 'home'] };
+  function kindOf(path) {
+    if (path.indexOf(BASE) !== 0) return '';
+    var rest = path.slice(BASE.length);
+    if (rest === '' || rest === 'index.html') return 'home';
+    if (/^stars\/(index\.html)?$/.test(rest)) return 'stars';
+    if (/^posts\/[^/]+\/(index\.html)?$/.test(rest)) return 'post';
+    return '';
+  }
+  var here = kindOf(location.pathname);
+  function read() { try { return JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch (e) { return null; } }
+  function fresh(r) { return r && Date.now() - r.t < 6000 ? r : null; }
+  function note(r) { r.t = Date.now(); try { sessionStorage.setItem(KEY, JSON.stringify(r)); } catch (e) {} }
+  // 推近 / 拉远的圆心,以及圆要张多大才能盖满屏幕(镜框按 400px 直径画,放大倍数随之算出)
+  function setVars(x, y) {
+    var R = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)) + 60;
+    root.style.setProperty('--vt-x', x + 'px');
+    root.style.setProperty('--vt-y', y + 'px');
+    root.style.setProperty('--vt-R', R + 'px');
+    root.style.setProperty('--vt-s', ((R - 28) / 200).toFixed(3));
+  }
+  window.fatbruinVT = {
+    note: note, setVars: setVars, here: here,
+    read: function () { return fresh(read()); },
+    // 本页这次导航带来的镜头(pagereveal 之前就能看,页面脚本据此准备首帧)
+    peek: function () { var r = fresh(read()); return r && r.to === location.pathname ? r : null; },
+  };
+  addEventListener('pageswap', function (e) {
+    var url = e.viewTransition && e.activation && e.activation.entry && e.activation.entry.url;
+    if (!url) return;
+    var to = new URL(url), path = to.pathname, r = fresh(read());
+    if (r && r.to === path) return;
+    var there = kindOf(path), sky = there === 'stars' || (there === 'home' && to.hash === '#stars');
+    var k = here === 'home' && there === 'stars' ? 'ascend' : here === 'stars' && there === 'home' ? 'descend' : here === 'post' && sky ? 'surface' : '';
+    if (k) note({ k: k, to: path });
+  });
+  addEventListener('pagereveal', function (e) {
+    var vt = e.viewTransition, r = fresh(read()), k = r && r.to === location.pathname ? r.k : '';
+    try { sessionStorage.removeItem(KEY); } catch (err) {}
+    // 跳过过渡时 ready 会被拒绝,接住它,免得控制台报未处理的 Promise
+    if (vt) vt.ready.catch(function () {});
+    // 回到首页时它得是从往返缓存里原样回来的;重新加载的话首帧只有 loading 遮罩,不值得播
+    var cold = here === 'home' && !document.body.classList.contains('ready');
+    if (!vt || reduce || !FITS[k] || FITS[k].indexOf(here) < 0 || cold) {
+      if (vt) vt.skipTransition();
+      k = '';
+    }
+    if (k) {
+      root.classList.add('vt-' + k);
+      if (r.x != null) setVars(r.x, r.y);
+    }
+    // 页面脚本在这里补细节:星图放那颗飞来的星、对准返回的那颗星。
+    // 结果另存一份:不认 blocking="render" 的浏览器里,星图脚本可能在揭幕之后才跑,启动时自己来取
+    var detail = { kind: k, transition: k ? vt : null };
+    window.fatbruinVT.revealed = detail;
+    dispatchEvent(new CustomEvent('fatbruin:vt', { detail: detail }));
+    if (!k) return;
+    var ring = null;
+    if ((k === 'dive' || k === 'surface') && root.style.getPropertyValue('--vt-x')) {
+      ring = document.body.appendChild(document.createElement('div'));
+      ring.className = 'vt-lens';
+      ring.style.left = root.style.getPropertyValue('--vt-x');
+      ring.style.top = root.style.getPropertyValue('--vt-y');
+    }
+    vt.finished.finally(function () {
+      root.classList.remove('vt-' + k);
+      ['--vt-x', '--vt-y', '--vt-R', '--vt-s'].forEach(function (p) { root.style.removeProperty(p); });
+      if (ring) ring.remove();
+    });
+  });
+})();
+</script>
+<link rel="stylesheet" href="/styles/base.135363ff.css">
+<link rel="stylesheet" href="/styles/post.0bb29940.css"></head>
+<body class="post">
+<div id="scene"></div>
+<div class="topbar"><div class="navl"><a class="back" href="/#writing">← 回到小屋</a><a class="back nav-fallback" href="/posts/">全部文章 →</a></div><div class="brand">fat<span>bruin</span></div></div>
+<main><nav class="toc" aria-label="目录"><p class="toc-h">目录</p><ol><li class="l2"><a href="#%E4%B8%8A%E4%B8%80%E7%89%88%E5%8D%A1%E5%9C%A8%E5%93%AA">上一版卡在哪</a></li><li class="l2"><a href="#%E7%8E%B0%E5%9C%A8%E7%9A%84%E7%BB%93%E6%9E%84">现在的结构</a></li><li class="l2"><a href="#%E8%8A%82%E7%82%B9%E4%B8%8A%E7%9A%84%E5%B8%B8%E9%A9%BB-claude">节点上的常驻 Claude</a></li><li class="l2"><a href="#%E7%AC%AC%E4%B8%80%E4%BB%BD%E7%9C%9F%E6%B4%BB%EF%BC%9Afastlane-%E8%B0%83%E7%A0%94">第一份真活：fastlane 调研</a></li><li class="l2"><a href="#hub-%E8%BF%99%E4%B8%80%E4%BE%A7%EF%BC%8C%E5%89%8D%E5%90%8E%E6%8D%A2%E4%BA%86%E5%9B%9B%E7%89%88">hub 这一侧，前后换了四版</a></li><li class="l2"><a href="#%E6%9D%83%E9%99%90%EF%BC%9A%E8%A7%84%E5%88%99%E3%80%81%E4%BB%A3%E7%90%86%E3%80%81%E6%88%91">权限：规则、代理、我</a></li><li class="l2"><a href="#%E8%84%9A%E6%9C%AC%E5%8F%98%E6%88%90%E8%8A%82%E7%82%B9%E8%87%AA%E5%B7%B1%E7%9A%84%E5%B7%A5%E5%85%B7">脚本变成节点自己的工具</a></li><li class="l2"><a href="#%E8%BF%90%E7%BB%B4%E5%92%8C%E6%8E%A7%E5%88%B6%E5%8F%B0">运维和控制台</a></li><li class="l2"><a href="#%E5%9B%9E%E5%A4%B4%E7%9C%8B">回头看</a></li></ol><a class="toc-all" href="/posts/">全部文章 →</a></nav><article id="art"><p class="meta"><span>2026.12.19</span><span>Agent</span><span>17 分钟</span></p><h1>节点住进一个 Claude：superagent 从派命令到派目标</h1><p class="sum">执行节点上常驻一个 Claude，主会话只派目标；权限请求先过规则、再过目标代理，最后才到我；节点脚本改成节点自己维护的工具，按内容哈希审批。</p><p>这是 superagent 的第三篇。<a href="/posts/personal-superagent/">第一篇</a>写本机常驻的 Claude Code 会话怎么接管线下缺陷，<a href="/posts/superagent-nodes/">第二篇</a>把编译和出包拆到了局域网里的几台 Mac 上。这一篇的变化在节点那一侧：节点上常驻了一个 Claude，我不再给节点派命令，而是派目标。</p>
+<p>把目标派出去不难，难的是节点干活时冒出来的提问和权限请求该由谁来回，这件事前后改了四版。</p>
+<h2 id="%E4%B8%8A%E4%B8%80%E7%89%88%E5%8D%A1%E5%9C%A8%E5%93%AA" tabindex="-1">上一版卡在哪 <a class="anchor" href="#%E4%B8%8A%E4%B8%80%E7%89%88%E5%8D%A1%E5%9C%A8%E5%93%AA">#</a></h2>
+<p>上一版的节点只会两件事：跑我签过名的脚本，或者临时拉起一个 <code>claude -p --permission-mode dontAsk</code> 改代码。两种都是一锤子买卖，派出去就只能等结果，中间没有来回。</p>
+<p>问题是在一次出包上暴露的。我想让节点 2 用 fastlane 打 iOS 27 分支的包并上传 fir，这件事以前在那台机器上用 Claude 交互着做成过，于是写成脚本 <code>ios-fastlane</code> 派了过去，结果前后失败了 5 次。先是节点上的 bash 3.2 把紧跟在变量名后面的全角字符当成了名字的一部分，报 <code>CONF: unbound variable</code>，得写成 <code>${CONF}</code>；修好后，Fastfile 第 143 行又因为少了平时由 Jenkins 注入的参数，报 <code>undefined method 'gsub' for nil</code>；参数补上，包打出来了，上传 fir 又失败。</p>
+<p>每一轮都是同样的循环：本机改脚本，签名推送，重跑，等几分钟，读日志。脚本只知道自己那几十行，这台机器上装了什么、上次是怎么成功的，它无从知道。换成一次性的 Claude 也好不了多少：中途没法提问，白名单外的操作直接被拒，做完就忘。</p>
+<p>我需要的是一个住在那台机器上的角色：能翻环境和历史记录，拿不准时能问，缺权限能申请，做过的事记得住。</p>
+<h2 id="%E7%8E%B0%E5%9C%A8%E7%9A%84%E7%BB%93%E6%9E%84" tabindex="-1">现在的结构 <a class="anchor" href="#%E7%8E%B0%E5%9C%A8%E7%9A%84%E7%BB%93%E6%9E%84">#</a></h2>
+<p>一个目标从派发到结束，大致这样流转：</p>
+<figure class="mm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 729.9025 695" width="729.9025" height="695" style="--bg:var(--mm-bg);--fg:var(--mm-fg);--line:var(--mm-line);--accent:var(--mm-accent);--surface:var(--mm-node);--border:var(--mm-border)">
+<style>
+  text { font-family: 'Inter', system-ui, sans-serif; }
+  svg {
+    /* Derived from --bg and --fg (overridable via --line, --accent, etc.) */
+    --_text:          var(--fg);
+    --_text-sec:      var(--muted, color-mix(in srgb, var(--fg) 60%, var(--bg)));
+    --_text-muted:    var(--muted, color-mix(in srgb, var(--fg) 40%, var(--bg)));
+    --_text-faint:    color-mix(in srgb, var(--fg) 25%, var(--bg));
+    --_line:          var(--line, color-mix(in srgb, var(--fg) 50%, var(--bg)));
+    --_arrow:         var(--accent, color-mix(in srgb, var(--fg) 85%, var(--bg)));
+    --_node-fill:     var(--surface, color-mix(in srgb, var(--fg) 3%, var(--bg)));
+    --_node-stroke:   var(--border, color-mix(in srgb, var(--fg) 20%, var(--bg)));
+    --_group-fill:    var(--bg);
+    --_group-hdr:     color-mix(in srgb, var(--fg) 5%, var(--bg));
+    --_inner-stroke:  color-mix(in srgb, var(--fg) 12%, var(--bg));
+    --_key-badge:     color-mix(in srgb, var(--fg) 10%, var(--bg));
+  }
+</style>
+<defs>
+  <marker id="seq-arrow" markerWidth="8" markerHeight="5" refX="8" refY="2.5" orient="auto-start-reverse">
+    <polygon points="0 0, 8 2.5, 0 5" fill="var(--_arrow)" />
+  </marker>
+  <marker id="seq-arrow-open" markerWidth="8" markerHeight="5" refX="8" refY="2.5" orient="auto-start-reverse">
+    <polyline points="0 0, 8 2.5, 0 5" fill="none" stroke="var(--_arrow)" stroke-width="1" />
+  </marker>
+</defs>
+<line class="lifeline" data-actor="U" x1="86.248" y1="70" x2="86.248" y2="665" stroke="var(--_line)" stroke-width="0.75" stroke-dasharray="6 4" />
+<line class="lifeline" data-actor="M" x1="226.248" y1="70" x2="226.248" y2="665" stroke="var(--_line)" stroke-width="0.75" stroke-dasharray="6 4" />
+<line class="lifeline" data-actor="P" x1="366.248" y1="70" x2="366.248" y2="665" stroke="var(--_line)" stroke-width="0.75" stroke-dasharray="6 4" />
+<line class="lifeline" data-actor="H" x1="506.248" y1="70" x2="506.248" y2="665" stroke="var(--_line)" stroke-width="0.75" stroke-dasharray="6 4" />
+<line class="lifeline" data-actor="N" x1="646.248" y1="70" x2="646.248" y2="665" stroke="var(--_line)" stroke-width="0.75" stroke-dasharray="6 4" />
+<g class="message" data-from="U" data-to="M" data-label="节点改 …" data-line-style="solid" data-arrow-head="filled" data-self="false">
+  <line x1="86.248" y1="90" x2="226.248" y2="90" stroke="var(--_line)" stroke-width="1" marker-end="url(#seq-arrow)" />
+  <text x="156.248" y="80" font-size="11" text-anchor="middle" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">节点改 …</text>
+</g>
+<g class="message" data-from="M" data-to="H" data-label="目标：说明 + 验收标准" data-line-style="solid" data-arrow-head="filled" data-self="false">
+  <line x1="226.248" y1="130" x2="506.248" y2="130" stroke="var(--_line)" stroke-width="1" marker-end="url(#seq-arrow)" />
+  <text x="366.248" y="120" font-size="11" text-anchor="middle" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">目标：说明 + 验收标准</text>
+</g>
+<g class="message" data-from="M" data-to="P" data-label="派代理（一个目标一个）" data-line-style="solid" data-arrow-head="filled" data-self="false">
+  <line x1="226.248" y1="170" x2="366.248" y2="170" stroke="var(--_line)" stroke-width="1" marker-end="url(#seq-arrow)" />
+  <text x="296.248" y="160" font-size="11" text-anchor="middle" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">派代理（一个目标一个）</text>
+</g>
+<g class="message" data-from="H" data-to="N" data-label="goal" data-line-style="solid" data-arrow-head="filled" data-self="false">
+  <line x1="506.248" y1="210" x2="646.248" y2="210" stroke="var(--_line)" stroke-width="1" marker-end="url(#seq-arrow)" />
+  <text x="576.248" y="200" font-size="11" text-anchor="middle" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">goal</text>
+</g>
+<g class="message" data-from="N" data-to="H" data-label="ask / perm" data-line-style="solid" data-arrow-head="filled" data-self="false">
+  <line x1="646.248" y1="250" x2="506.248" y2="250" stroke="var(--_line)" stroke-width="1" marker-end="url(#seq-arrow)" />
+  <text x="576.248" y="240" font-size="11" text-anchor="middle" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">ask / perm</text>
+</g>
+<g class="message" data-from="H" data-to="P" data-label="其余 ask / perm" data-line-style="solid" data-arrow-head="filled" data-self="false">
+  <line x1="506.248" y1="305" x2="366.248" y2="305" stroke="var(--_line)" stroke-width="1" marker-end="url(#seq-arrow)" />
+  <text x="436.248" y="295" font-size="11" text-anchor="middle" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">其余 ask / perm</text>
+</g>
+<g class="message" data-from="P" data-to="H" data-label="answer / allow / deny" data-line-style="solid" data-arrow-head="filled" data-self="false">
+  <line x1="366.248" y1="345" x2="506.248" y2="345" stroke="var(--_line)" stroke-width="1" marker-end="url(#seq-arrow)" />
+  <text x="436.248" y="335" font-size="11" text-anchor="middle" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">answer / allow / deny</text>
+</g>
+<g class="message" data-from="H" data-to="N" data-label="answer" data-line-style="solid" data-arrow-head="filled" data-self="false">
+  <line x1="506.248" y1="385" x2="646.248" y2="385" stroke="var(--_line)" stroke-width="1" marker-end="url(#seq-arrow)" />
+  <text x="576.248" y="375" font-size="11" text-anchor="middle" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">answer</text>
+</g>
+<g class="message" data-from="P" data-to="M" data-label="拿不准的才上报" data-line-style="dashed" data-arrow-head="filled" data-self="false">
+  <line x1="366.248" y1="425" x2="226.248" y2="425" stroke="var(--_line)" stroke-width="1" stroke-dasharray="6 4" marker-end="url(#seq-arrow)" />
+  <text x="296.248" y="415" font-size="11" text-anchor="middle" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">拿不准的才上报</text>
+</g>
+<g class="message" data-from="M" data-to="U" data-label="决策卡" data-line-style="dashed" data-arrow-head="filled" data-self="false">
+  <line x1="226.248" y1="465" x2="86.248" y2="465" stroke="var(--_line)" stroke-width="1" stroke-dasharray="6 4" marker-end="url(#seq-arrow)" />
+  <text x="156.248" y="455" font-size="11" text-anchor="middle" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">决策卡</text>
+</g>
+<g class="message" data-from="N" data-to="H" data-label="result" data-line-style="solid" data-arrow-head="filled" data-self="false">
+  <line x1="646.248" y1="505" x2="506.248" y2="505" stroke="var(--_line)" stroke-width="1" marker-end="url(#seq-arrow)" />
+  <text x="576.248" y="495" font-size="11" text-anchor="middle" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">result</text>
+</g>
+<g class="message" data-from="H" data-to="P" data-label="result" data-line-style="solid" data-arrow-head="filled" data-self="false">
+  <line x1="506.248" y1="545" x2="366.248" y2="545" stroke="var(--_line)" stroke-width="1" marker-end="url(#seq-arrow)" />
+  <text x="436.248" y="535" font-size="11" text-anchor="middle" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">result</text>
+</g>
+<g class="message" data-from="P" data-to="M" data-label="done：核对过验收的结果稿" data-line-style="solid" data-arrow-head="filled" data-self="false">
+  <line x1="366.248" y1="585" x2="226.248" y2="585" stroke="var(--_line)" stroke-width="1" marker-end="url(#seq-arrow)" />
+  <text x="296.248" y="575" font-size="11" text-anchor="middle" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">done：核对过验收的结果稿</text>
+</g>
+<g class="message" data-from="M" data-to="U" data-label="发回原线程" data-line-style="solid" data-arrow-head="filled" data-self="false">
+  <line x1="226.248" y1="625" x2="86.248" y2="625" stroke="var(--_line)" stroke-width="1" marker-end="url(#seq-arrow)" />
+  <text x="156.248" y="615" font-size="11" text-anchor="middle" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">发回原线程</text>
+</g>
+<g class="note" data-position="over" data-actors="H">
+  <polygon points="428.08299999999997,258 578.413,258 584.413,264 584.413,281 428.08299999999997,281" fill="var(--bg)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <polygon points="578.413,258 584.413,264 578.413,264" fill="var(--_inner-stroke)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="506.248" y="269.5" font-size="11" text-anchor="middle" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">只读命令按规则直接放行</text>
+</g>
+<g class="actor" data-id="U" data-label="我（Slack）" data-type="participant">
+  <rect x="30" y="30" width="112.49600000000001" height="40" rx="4" ry="4" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="1" />
+  <text x="86.248" y="50" font-size="13" text-anchor="middle" font-weight="500" fill="var(--_text)" dy="4.55">我（Slack）</text>
+</g>
+<g class="actor" data-id="M" data-label="主会话" data-type="participant">
+  <rect x="186.248" y="30" width="80" height="40" rx="4" ry="4" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="1" />
+  <text x="226.248" y="50" font-size="13" text-anchor="middle" font-weight="500" fill="var(--_text)" dy="4.55">主会话</text>
+</g>
+<g class="actor" data-id="P" data-label="目标代理" data-type="participant">
+  <rect x="319.633" y="30" width="93.22999999999999" height="40" rx="4" ry="4" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="1" />
+  <text x="366.248" y="50" font-size="13" text-anchor="middle" font-weight="500" fill="var(--_text)" dy="4.55">目标代理</text>
+</g>
+<g class="actor" data-id="H" data-label="hub" data-type="participant">
+  <rect x="466.248" y="30" width="80" height="40" rx="4" ry="4" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="1" />
+  <text x="506.248" y="50" font-size="13" text-anchor="middle" font-weight="500" fill="var(--_text)" dy="4.55">hub</text>
+</g>
+<g class="actor" data-id="N" data-label="节点 Claude" data-type="participant">
+  <rect x="592.5935000000001" y="30" width="107.30900000000001" height="40" rx="4" ry="4" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="1" />
+  <text x="646.248" y="50" font-size="13" text-anchor="middle" font-weight="500" fill="var(--_text)" dy="4.55">节点 Claude</text>
+</g>
+</svg></figure><p>除了我和 hub，图里还有三个角色：</p>
+<ul>
+<li><strong>主会话</strong>：本机常驻的那个 Claude Code 会话，照旧负责 Slack。我在私聊里说一句，它展开成一份目标说明：要做什么、仓库、基础分支、验收标准、不要做什么。需求含糊就先在线程里追问，问清楚再派；派完不轮询，只等结束或上报的事件</li>
+<li><strong>目标代理</strong>：主会话为每个目标单独派出的后台子 agent。节点的提问由它回答，权限请求由它裁决，节点交结果时由它对照验收标准核对</li>
+<li><strong>节点 Claude</strong>：节点上常驻的 Claude 进程，在节点工作区里干活。它只跟 hub 说话，不碰 Slack、Jira 和 MR，也不 push</li>
+</ul>
+<p>入口和上一篇一样，还是在 Slack 里说一句：</p>
+<div class="cb"><span class="cb-l">plaintext</span><button class="cb-c" type="button" aria-label="复制代码">复制</button><pre><code class="language-plaintext">节点改 umu_ios dev-tech-upgrade 把 xxx 页面的导航栏适配 iOS 27 的新样式
+</code></pre>
+</div><p>验收标准默认是「真机目标编译通过 + 本地提交」，只读调研类写「不改文件」。结果回到原线程后，我回一句「推送 &lt;分支&gt;」并再确认一次，才由 <code>ios-pick-push</code> 把提交挑到目标分支、编译通过后推送；回「清理」则删掉这个目标的 worktree。</p>
+<p>这些交互都走 hub 和节点之间新开的一条双向会话通道。它仍是星型：只有 hub 和节点互通，节点之间不能直接发消息。hub 能发目标、调整、提问、回答、ping 和知会，节点能发提问、回答、进度、结果、权限请求和知会。每条消息都在 hub 存档，节点离线时 hub 先排队，上线后补发。</p>
+<h2 id="%E8%8A%82%E7%82%B9%E4%B8%8A%E7%9A%84%E5%B8%B8%E9%A9%BB-claude" tabindex="-1">节点上的常驻 Claude <a class="anchor" href="#%E8%8A%82%E7%82%B9%E4%B8%8A%E7%9A%84%E5%B8%B8%E9%A9%BB-claude">#</a></h2>
+<p>节点程序拉起一个长期运行的 claude 进程，输入输出都走 stream-json：</p>
+<div class="cb"><span class="cb-l">bash</span><button class="cb-c" type="button" aria-label="复制代码">复制</button><pre><code class="language-bash">claude -p --input-format stream-json --output-format stream-json \
+  --permission-mode default --settings brain/settings.json \
+  --setting-sources project,<span class="hljs-built_in">local</span> \
+  --mcp-config <span class="hljs-string">&#x27;{&quot;mcpServers&quot;:{&quot;sa&quot;:{…}}}&#x27;</span> --strict-mcp-config \
+  --allowedTools … --disallowedTools … \
+  --resume &lt;上次的 session_id&gt;
+</code></pre>
+</div><p>其中有三处是踩过坑才加上的：</p>
+<ul>
+<li><code>--setting-sources project,local</code>：不加载节点上的用户级设置。上一篇提到过，本机 Claude 的 auto 模式抢先拦下了 <code>git push</code>，让我误以为 hub 下发的黑名单生效了；用户级的 allow 规则同样会绕过裁决</li>
+<li><code>--strict-mcp-config</code>：只挂 superagent 自己的 MCP，节点上装的其他 MCP 一个都不加载</li>
+<li><code>--permission-mode default</code> 加一个 PermissionRequest hook：白名单外的调用不再直接被拒，而是交给 hub 裁决，下文「权限」一节细说</li>
+</ul>
+<p>hub 发来的消息先追加到节点上的 inbox.jsonl，再立刻唤醒它：空闲时把新消息合成一轮喂进去，忙时等这一轮结束再喂。即使进程崩了，也能按 state.json 里记下的位置接着读，消息不会丢。</p>
+<p>它对外说话只有 MCP 工具这一条路：</p>
+<ul>
+<li><code>hub_send</code>：发进度、结果和知会，hub 确认收到才返回</li>
+<li><code>hub_ask</code>：提问后阻塞等回答，默认最多等 30 分钟；超时先返回，迟到的回答会作为新消息再送进来</li>
+<li><code>list_tools</code> / <code>run_tool</code>：查看和运行节点上的工具，后文细说</li>
+</ul>
+<p>MCP 进程通过 unix socket 把调用交给节点程序，节点程序再用已有的 WebSocket 发给 hub，中间不落文件。</p>
+<p>常驻进程最怕断档。进程退出后，它用 <code>--resume</code> 接回原会话；10 分钟内退出 5 次就不再拉起，给 hub 发一条备注等我处理。跨天或上下文超过 15 万 token 时，它会趁空闲轮换会话：轮换前先把没结束的目标写进 <code>goals/&lt;目标id&gt;.md</code>，把值得长期记住的追加进 <code>memory.md</code>，新会话起来的第一件事就是读这两处。</p>
+<p>调度说明 brain.md 随节点程序一起签名下发，规矩不多：同一时间只推进一个目标，新目标先排队；改代码前先用 <code>goal-worktree</code> 建目标专属的 worktree（<code>&lt;仓库&gt;-g-&lt;短号&gt;</code>，分支 <code>sa/&lt;目标id&gt;</code>），只在里面改，只做本地提交；进度一个目标发 3–6 条，别刷屏；每个目标都必须以结果收尾，格式固定为状态、改了什么、分支和提交号、验证到哪一步、风险与待确认。</p>
+<p>目前只有节点 2 启用了常驻 Claude，打包机仍然只执行固定工具。</p>
+<h2 id="%E7%AC%AC%E4%B8%80%E4%BB%BD%E7%9C%9F%E6%B4%BB%EF%BC%9Afastlane-%E8%B0%83%E7%A0%94" tabindex="-1">第一份真活：fastlane 调研 <a class="anchor" href="#%E7%AC%AC%E4%B8%80%E4%BB%BD%E7%9C%9F%E6%B4%BB%EF%BC%9Afastlane-%E8%B0%83%E7%A0%94">#</a></h2>
+<p>通道调通后，派给节点 Claude 的第一个正式目标，就是前面那个 fastlane。目标说明要求全程只读：查清以前是怎么成功的、后来为什么失败，给出「修脚本」和「让节点 Claude 直接跑 fastlane」两个方案，各写前置条件、风险、耗时和推荐，需要我拍板的单独列出；凭证只说放在哪、叫什么，不写值。</p>
+<p>4 分钟后，结果交了回来：</p>
+<ul>
+<li><strong>以前怎么成功的</strong>：它在那台机器的 Claude 历史会话里，找到了上次成功的记录和一条记忆：用 Homebrew 的 Ruby 加 <code>bundle exec fastlane beta_cn_release_fir</code>，目录是一个现在已经不存在的路径</li>
+<li><strong>Fastfile 第 143 行</strong>：<code>ENV['flutter_branch'].gsub(...)</code>，这个参数平时由 Jenkins 注入，单独跑就是 nil。这一处之前已经补上</li>
+<li><strong>fir 上传失败</strong>：进度走到 99.45%，在等阿里云 OSS 回包时断开，报 <code>SSL_read: unexpected eof</code>。上次成功那回也遇到过同类的 <code>Net::ReadTimeout</code>，重跑一遍就过了，判断是网络偶发</li>
+<li><strong>环境差异</strong>：对比 launchd 服务和登录 shell，PATH 只差 Homebrew Ruby 一项，两边都没有代理变量，上传失败跟环境无关。但脚本用的是 Homebrew 单独装的 fastlane，没走 <code>bundle exec</code>，加载的 fir 插件版本也和 Gemfile.lock 对不上，跟以前成功的做法不一致</li>
+</ul>
+<p>它推荐方案 A：改用 <code>bundle exec</code>；fir 失败时只用 <code>fir publish</code> 重传已经打好的 ipa，最多两次，而不是整条 lane 重跑——那样要多编 5 分钟，build 号还可能再加 1。方案 B 要给节点 Claude 开更多权限，而且它和脚本共用一个仓库，容易互相踩。最后还列了 4 个需要我确认的问题。</p>
+<p>这些线索散落在那台机器的历史会话、Fastfile、构建日志和 launchd 配置里，恰好都是脚本看不到的。整个过程它只读不写，没碰仓库。</p>
+<p>不过，从开始到收尾，它一共发了 19 次权限请求。</p>
+<h2 id="hub-%E8%BF%99%E4%B8%80%E4%BE%A7%EF%BC%8C%E5%89%8D%E5%90%8E%E6%8D%A2%E4%BA%86%E5%9B%9B%E7%89%88" tabindex="-1">hub 这一侧，前后换了四版 <a class="anchor" href="#hub-%E8%BF%99%E4%B8%80%E4%BE%A7%EF%BC%8C%E5%89%8D%E5%90%8E%E6%8D%A2%E4%BA%86%E5%9B%9B%E7%89%88">#</a></h2>
+<p>节点 Claude 每提一个问题、每申请一次权限，都得有人回。回的人前后换了四次。</p>
+<p><strong>第一版，主会话亲自回。</strong> fastlane 那 19 次权限请求，主会话一条条地回，平均每条 12 秒。它本该随时响应我，上下文里却堆满了 ls、grep 之类的审批。</p>
+<p><strong>第二版，在 hub 上再常驻一个 Claude。</strong> 复用节点那套进程管理，回得快多了，中位 4 秒。但它自成一个权限域：写不了自己的记忆文件，起初也调不了审批工具，所有目标还挤在同一个会话里。这些问题，它自己在交付稿里写得很清楚：</p>
+<blockquote>
+<p>hub 代理现在有两项权限没开，需要你决定：审批功能 tool_review……写入 …/state/hub-agent/：现在写不了，进行中目标的要点和长期记忆都记不下来，会话轮换后会丢。</p>
+</blockquote>
+<p>给它开权限能解决这两项，但多一个常驻进程，就多一套权限、多一份上下文要管。</p>
+<p><strong>第三版，把代理挪进主会话</strong>，作为一个常驻的后台子 agent。权限跟主会话一致，不用另外维护；可所有目标仍挤在同一份上下文里，也没有结束的时候。</p>
+<p><strong>第四版，每个目标派一个子 agent</strong>，也就是现在的样子：</p>
+<ul>
+<li>hub 给每个进行中的目标开一个队列，节点发来的、属于这个目标的消息都进这个队列</li>
+<li>代理用 <code>task.py agent-wait --conv &lt;目标id&gt;</code> 长轮询取消息，处理完、下一次 wait 时才算确认。代理中途退出的话，没确认的消息会重发给接替它的代理</li>
+<li>进度和知会不唤醒代理，攒着跟下一批一起送</li>
+<li>上下文太长（约 40 批消息）时，代理把要点写进 <code>goals/&lt;目标id&gt;.md</code>，回一句「交接」，主会话再派一个新的接上；主会话重启后，也会给所有进行中的目标补派代理</li>
+<li>所有代理共用一份 <code>memory.md</code>，记节点的习惯、常见问题的标准答案，以及我对某类权限的态度</li>
+<li>主会话不在时（比如下班后），消息就在队列里等着；只读的权限请求照样由 hub 规则放行，其余的节点最多等 9 分钟，然后按拒绝处理，不会卡死</li>
+</ul>
+<p><img src="/images/superagent-goals/conv.jpg" alt="控制台「对话」：一个目标从派发到结束，规则自动放行的权限请求默认折叠"></p>
+<p>上图是第四版的第一次联调。目标说明里特意写了「节点问查哪个仓库时回答 umu_flutter_module」，而节点自己推荐的是 umu_ios；最后节点查的是 umu_flutter_module，说明答案确实出自读过目标说明的代理。节点提问时代理还没起来，问题就在队列里等着；代理一起来，7 秒内就给了答复。</p>
+<p>节点那边常驻，代理这边用完即走，区别在于各自要记住什么。节点 Claude 要记住的是那台机器：仓库在哪、工具怎么用、踩过哪些坑；代理要记住的是手上这一个目标：验收标准是什么、打回过几次。前者适合常驻，后者就该跟着目标生灭。</p>
+<h2 id="%E6%9D%83%E9%99%90%EF%BC%9A%E8%A7%84%E5%88%99%E3%80%81%E4%BB%A3%E7%90%86%E3%80%81%E6%88%91" tabindex="-1">权限：规则、代理、我 <a class="anchor" href="#%E6%9D%83%E9%99%90%EF%BC%9A%E8%A7%84%E5%88%99%E3%80%81%E4%BB%A3%E7%90%86%E3%80%81%E6%88%91">#</a></h2>
+<p>节点 Claude 的每次工具调用，依次过四道关：</p>
+<ol>
+<li><strong>白名单 / 黑名单</strong>：由 hub 统一定义、签名下发。工作区内读写、本地 git、编译直接放行；push、联网、sudo、<code>rm -rf</code> 直接拒，不问任何人</li>
+<li><strong>hub 规则</strong>：白名单外但确定只读的命令，直接放行，不唤醒任何 Claude</li>
+<li><strong>目标代理</strong>：按目标说明裁决。目标 worktree 里的本地操作放行；工作区外写入、装依赖、改全局配置、对外动作、会打印密钥的命令拒绝；拿不准的往上报</li>
+<li><strong>我</strong>：在 Slack 收到带「批准 / 拒绝」按钮的决策卡，点一下就行；8 分钟没回按拒绝</li>
+</ol>
+<p>白名单外的调用由 PermissionRequest hook 接住，经 unix socket 交给节点程序，再转到 hub，hook 同步等回答，最长 9 分钟。超时或通道出错一律按拒绝，拒绝理由会带回给 Claude，后面附一句「不要重试同一操作，换路子或在 result 里说明」。</p>
+<p>hub 规则对「只读」的判断，比看命令名严格得多：管道里每一段都得是已知的只读命令，不能有写重定向、命令替换和 heredoc；<code>sed -i</code> 和 sed 的 <code>w</code>、<code>e</code> 命令、awk 的 <code>system</code>、find 的 <code>-exec</code> 和 <code>-delete</code> 都不算只读；git 只放行查询类子命令，<code>git config</code> 只认 <code>--get</code> 和 <code>--list</code>，<code>git branch</code> 带删除、改名参数的不算。命令里出现 token、secret、password、keychain、<code>.env</code>、<code>.pem</code> 之类字眼的，哪怕只读也要交给代理。</p>
+<p>为什么这类命令要交给代理？fastlane 调研时有过一次：节点想 grep 几个 shell 配置文件里的 PATH、代理和 fir 相关变量，结果被拒了：</p>
+<div class="cb"><span class="cb-l">plaintext</span><button class="cb-c" type="button" aria-label="复制代码">复制</button><pre><code class="language-plaintext">deny 直接 grep 会把 token 值读出来。改用只打印变量名、把值打码的写法，例如：
+grep -nE &#x27;...&#x27; 文件 | sed -E &#x27;s/(=|: *)[^ ]+/\1***/&#x27;
+</code></pre>
+</div><p>4 秒后，它在原命令后面接上这段 sed 重新申请，这次放行了。命令本身是只读的，问题出在输出里会有什么。规则能做的是认出这类命令、交给代理；该不该放、怎么改，得结合上下文来判断。</p>
+<p>联调期间的权限请求，按裁决方统计如下：</p>
+<div class="tw"><table><thead>
+<tr>
+<th>裁决方</th>
+<th>次数</th>
+<th>耗时</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>主会话（第一版）</td>
+<td>21</td>
+<td>平均约 12 秒</td>
+</tr>
+<tr>
+<td>hub 上的常驻 Claude（第二版）</td>
+<td>11</td>
+<td>中位 4 秒</td>
+</tr>
+<tr>
+<td>hub 规则</td>
+<td>7</td>
+<td>0 秒</td>
+</tr>
+</tbody>
+</table></div><p>规则上线后的 8 次请求里，有 7 次在规则这一层就放行了，剩下一次是给新工具的 run.sh 加执行权限，交给了代理。</p>
+<h2 id="%E8%84%9A%E6%9C%AC%E5%8F%98%E6%88%90%E8%8A%82%E7%82%B9%E8%87%AA%E5%B7%B1%E7%9A%84%E5%B7%A5%E5%85%B7" tabindex="-1">脚本变成节点自己的工具 <a class="anchor" href="#%E8%84%9A%E6%9C%AC%E5%8F%98%E6%88%90%E8%8A%82%E7%82%B9%E8%87%AA%E5%B7%B1%E7%9A%84%E5%B7%A5%E5%85%B7">#</a></h2>
+<p>上一版的脚本只有一个来源：我本机的 <code>node/scripts/</code>，由 hub 签名后推给所有节点。可节点之间的环境本来就不一样——打包机跑着 Jenkins，节点 2 专做 iOS 27——脚本出了问题只能我来改；节点 Claude 想把某个固定流程沉淀下来，也没有地方放。</p>
+<p>现在工具归节点自己管。每个工具是 <code>~/superagent-node/tools/&lt;名&gt;/</code> 下的两个文件，<code>tool.json</code> 写声明，<code>run.sh</code> 写实现：</p>
+<div class="cb"><span class="cb-l">json</span><button class="cb-c" type="button" aria-label="复制代码">复制</button><pre><code class="language-json"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;ios-adhoc&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;description&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;同步 → pod install → archive → 导出 ad-hoc 包到 output/&lt;任务id&gt;/（产物可拉回）&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;risk&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;local&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;timeout_s&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">3600</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;params&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;branch&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;desc&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;分支&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;required&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;pattern&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;^[A-Za-z0-9_./-]+$&quot;</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;region&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;desc&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;区域&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;pattern&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;^(CN|COM|JP|TW)$&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;default&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;CN&quot;</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;config&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;desc&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;配置&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;pattern&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;^(Release|Debug)$&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;default&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Release&quot;</span> <span class="hljs-punctuation">}</span>
+  <span class="hljs-punctuation">]</span>
+<span class="hljs-punctuation">}</span>
+</code></pre>
+</div><p><code>risk</code> 分只读、本地、对外三档。参数在节点上按 <code>pattern</code> 校验，经 argv 传给 run.sh，不拼进 shell。</p>
+<p>信任的依据，也从「谁写的」换成了「哪个版本」：</p>
+<ul>
+<li>节点上线和工具变动时，把清单连同文件内容和哈希报给 hub，hub 留一份审阅副本</li>
+<li>只有批准过的哈希才能运行：派任务时带上哈希，节点执行前核对；文件改动一个字节，哈希就变，工具自动回到待审批</li>
+<li>只读工具由主会话派一个短子 agent 审，确认 run.sh 真的只读、且和描述一致才批；本地和对外的由我来审</li>
+</ul>
+<p>节点 Claude 也能自己写工具。工具目录对它免裁决，因为写进去的只是草稿，没批准就跑不了；写完发一条知会，说明做了什么、为什么。运行则走 MCP 的 <code>run_tool</code>，经 hub 登记成任务，有 trace、超时和产物回传，不直接用 bash 跑 run.sh。</p>
+<p>联调时它写了两个工具。一个是看磁盘余量的 <code>disk-free</code>，当时还是第二版代理，没有审批权限，只能转给我在私聊里批；跑出来节点 2 只剩 15G 可用，它在结果里顺带提醒大编译前要注意空间。另一个 <code>uptime-info</code> 由代理直接批了，审批意见是「risk=read、无参数；run.sh 只执行 uptime / sw_vers / sed / echo，不写文件，不联网，符合目标说明」。</p>
+<p><img src="/images/superagent-goals/tools.jpg" alt="节点 2 的 20 个工具，按只读、本地、对外标出风险；disk-free 和 uptime-info 是节点上的 Claude 自己写的"></p>
+<p>原有的脚本整体迁成了工具，按原哈希批量批准：打包机 16 个；节点 2 多出 <code>goal-worktree</code> 和 <code>ios-fastlane</code> 这两个只有它才有的，再加上自己写的两个，共 20 个。新节点首次上线时按 <code>assign.json</code> 分配初始工具集，此后 hub 不再往节点推脚本。</p>
+<h2 id="%E8%BF%90%E7%BB%B4%E5%92%8C%E6%8E%A7%E5%88%B6%E5%8F%B0" tabindex="-1">运维和控制台 <a class="anchor" href="#%E8%BF%90%E7%BB%B4%E5%92%8C%E6%8E%A7%E5%88%B6%E5%8F%B0">#</a></h2>
+<ul>
+<li><strong>节点程序热更新</strong>：联调期间节点程序改得很勤，一个多小时里连发了 9 个版本。每次都是一条 <code>task.py push</code>：hub 签名下发，节点比对哈希后更新，等手上的任务和常驻 Claude 都空闲了再自行重启</li>
+<li><strong>归档</strong>：hub 是它那些文件的唯一写入者，随每天的重启整理一次：会话存档留 7 天（进行中目标的不动），结束的目标留 14 天，任务留 30 天，按月压成 gz，只搬不删。节点上常驻 Claude 读过的收件箱会被截掉，内容在 hub 的会话存档里都有</li>
+<li><strong>ping 不打扰 Claude</strong>：hub 的 ping 由节点程序直接回，回复里带着常驻 Claude 的状态（空闲、忙、挂了、关闭）和上下文大小</li>
+<li><strong>控制台</strong>：节点页多了「对话」弹层，hub 和节点之间的每条消息都能看，可以按目标筛选，规则自动放行的默认折叠，有待回答的会标出来；另外多了「工具」列表，待审批的工具可以直接批准或拒绝</li>
+</ul>
+<h2 id="%E5%9B%9E%E5%A4%B4%E7%9C%8B" tabindex="-1">回头看 <a class="anchor" href="#%E5%9B%9E%E5%A4%B4%E7%9C%8B">#</a></h2>
+<p>从派命令到派目标，变的是委托的粒度。派命令时，怎么做由我定，节点照着执行；派目标时，我只定要什么、什么算完成、哪些不许碰，怎么做交给节点。系统的重心也随之从脚本挪到了裁决：权限谁来批，结果谁来验。</p>
+<p><a href="/posts/personal-superagent/">第一篇</a>里总结过「薄 Agent，厚护栏」，这次换了个地方，说的还是这句话。边界依然是确定性的：白名单和黑名单签名下发，工具按哈希审批，推送要我点头，App 发布谁都不能碰。模型的判断只填在规则管不到的中间那一段，比如「这条 grep 会不会把 token 打出来」。</p>
+<p>常驻还是按需，也有了一个简单的分法：要记住的是环境，就常驻；要记住的是一件事，就跟着这件事生灭。</p>
+<p>目前这条链路跑通了联调和一次真实的只读调研，接下来就是 iOS 27 适配里那些边界清晰的小改动。上一篇的结尾说，Brief 写得含糊，Claude 照样会交出含糊的结果。现在每个目标至少都带着验收标准，「做完了」终于有了能核对的定义。</p>
+<div class="pnav"><span class="l"><small>上一篇</small><b>已是最新</b></span><a class="r" href="/posts/superagent-nodes/"><small>下一篇</small><b>给 superagent 接管局域网 Mac 集群：本地只留大脑，重活全丢给算力节点</b></a></div></article></main>
+
+<div id="mascot" title="戳一下">
+  <div id="m-say"></div>
+  <button id="m-top" title="回到顶部" aria-label="回到顶部">↑</button>
+</div>
+<script type="module" src="/scene2d.js"></script>
+<script type="module" src="/mascot.js"></script>
+<script>
+addEventListener('keydown', function(e){
+  var P = {"prev":null,"next":"/posts/superagent-nodes/"};
+  // 灯箱打开时 Esc 只关灯箱,方向键不翻页
+  var lb = document.querySelector('.lb');
+  if (lb) { if (e.key === 'Escape') lb.remove(); return; }
+  if (e.key === 'ArrowLeft'  && P.prev) location.href = P.prev;
+  if (e.key === 'ArrowRight' && P.next) location.href = P.next;
+  if (e.key === 'Escape') location.href = '/#writing';
+});
+</script>
+<script>
+// 大纲高亮:滚动容器是 #art(不是 window),直接按滚动位置算当前节最可靠
+(function(){
+  var toc = document.querySelector('.toc');
+  if (!toc) return;
+  var art = document.getElementById('art');
+  var links = [].slice.call(toc.querySelectorAll('a'));
+  var map = {};
+  // id 本身已是百分号编码,直接用原始 href 做 key,不要 decode
+  links.forEach(function(a){ map[a.getAttribute('href').slice(1)] = a; });
+  var heads = [].slice.call(art.querySelectorAll('h2[id],h3[id]'));
+  if (!heads.length) return;
+  var cur = null;
+
+  function paint(){
+    var top = art.getBoundingClientRect().top + 100;   // 判定线:卡片顶部下方 100px
+    var found = heads[0];
+    for (var i = 0; i < heads.length; i++){
+      if (heads[i].getBoundingClientRect().top <= top) found = heads[i]; else break;
+    }
+    // 已滚到底时强制选中最后一节,否则末节永远高亮不到
+    if (art.scrollTop + art.clientHeight >= art.scrollHeight - 4) found = heads[heads.length - 1];
+    if (found === cur) return;
+    cur = found;
+    links.forEach(function(a){ a.classList.remove('on'); });
+    var a = map[found.id];
+    if (!a) return;
+    a.classList.add('on');
+    var box = a.getBoundingClientRect(), tb = toc.getBoundingClientRect();
+    if (box.top < tb.top || box.bottom > tb.bottom) a.scrollIntoView({block:'nearest'});
+  }
+
+  var tick = false;
+  art.addEventListener('scroll', function(){
+    if (tick) return;
+    tick = true;
+    requestAnimationFrame(function(){ tick = false; paint(); });
+  }, {passive:true});
+
+  toc.addEventListener('click', function(e){
+    var a = e.target.closest('a'); if (!a) return;
+    var t = document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)));
+    if (!t) return;
+    e.preventDefault();
+    art.scrollTo({ top: art.scrollTop + t.getBoundingClientRect().top - art.getBoundingClientRect().top - 24, behavior:'smooth' });
+    history.replaceState(null, '', a.getAttribute('href'));
+  });
+  paint();
+})();
+</script>
+<script>
+// 图片灯箱:点正文图片或 Mermaid 图放大,点击 / Esc / 滚轮关闭
+document.getElementById('art').addEventListener('click', function(e){
+  var t = e.target.closest('img,.mm svg');
+  if (!t || t.closest('a')) return;
+  var lb = document.createElement('div'), c = t.cloneNode(true);
+  lb.className = 'lb';
+  if (c.tagName !== 'IMG') {
+    // SVG 没有固有的"原图尺寸",按视口等比放大
+    var r = t.getBoundingClientRect();
+    var k = Math.min(innerWidth * .92 / r.width, innerHeight * .9 / r.height);
+    c.style.width = r.width * k + 'px';
+    c.style.height = r.height * k + 'px';
+  }
+  lb.appendChild(c);
+  lb.onclick = lb.onwheel = function(){ lb.remove(); };
+  document.body.appendChild(lb);
+});
+</script>
+<script>
+// 代码块复制
+document.addEventListener('click', function(e){
+  var btn = e.target.closest('.cb-c');
+  if (!btn) return;
+  var pre = btn.parentElement.querySelector('pre');
+  if (!pre) return;
+  var text = pre.innerText;
+  var done = function(){
+    btn.textContent = '已复制'; btn.classList.add('ok');
+    setTimeout(function(){ btn.textContent = '复制'; btn.classList.remove('ok'); }, 1600);
+  };
+  // clipboard API 需要安全上下文(https 或 localhost),否则回退到 execCommand
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(done, fallback);
+  } else fallback();
+  function fallback(){
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.cssText = 'position:fixed;opacity:0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); done(); } catch (err) { btn.textContent = '复制失败'; }
+    document.body.removeChild(ta);
+  }
+});
+</script>
+</body></html>

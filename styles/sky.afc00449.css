@@ -1,0 +1,85 @@
+/* 星图界面:星图页和首页上方的那片天共用(画布 #sky + .sky-ui 容器里的标题、工具、卡片、时间轴)。
+   规则都挂在 .sky-ui 下,配色变量也定义在它身上:首页有同名的 .eyebrow、.tl-quote 和另一套 --line */
+.sky-ui{--night:#060c20;--moon:#e9edf6;--dim:#97a6c2;--lamp:#f2b45f;--line:rgba(233,237,246,.16);--glass:rgba(9,17,40,.86);--serif:"Noto Serif SC","Songti SC","STSong",serif;--fell:"IM Fell English","Iowan Old Style",Palatino,Georgia,serif;--disp:"Bricolage Grotesque","Noto Sans SC",sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace;font-family:var(--serif);font-size:16px;line-height:normal;color:var(--moon)}
+#sky{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#sky.dragging{cursor:grabbing}
+.exposing #sky{cursor:default}
+.sky-ui :focus-visible{outline:1.5px solid var(--lamp);outline-offset:4px;border-radius:2px}
+/* 左上角说明:沿用站内面板的三段式(等宽眉标带细线 / 展示体四字标题 / 衬线说明),配色换成星图的夜色 */
+.sky-ui .head{position:fixed;left:clamp(16px,3.4vw,44px);top:clamp(14px,3.2vh,36px);z-index:2;width:min(380px,calc(100vw - 32px));pointer-events:none}
+.sky-ui .eyebrow{display:flex;align-items:center;gap:12px;margin:0 0 10px;font-family:var(--mono);font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--dim)}
+.sky-ui .eyebrow::after{content:"";flex:1;height:1px;background:var(--line)}
+.sky-ui .head h1{margin:0 0 12px;font-family:var(--disp);font-weight:600;font-size:clamp(28px,3.4vw,40px);line-height:1.15;letter-spacing:-.03em;color:inherit;text-shadow:none}
+.sky-ui .tl-quote{margin:0;font-family:var(--serif);font-size:15px;line-height:1.7;color:var(--dim)}
+.sky-ui .tl-quote cite{margin-left:6px;font-style:normal;font-size:13px;opacity:.75}
+.sky-ui .tools{position:fixed;right:clamp(16px,3.4vw,44px);top:clamp(14px,3.2vh,36px);z-index:3;display:flex;align-items:center;gap:22px;font-size:14px}
+.sky-ui .tools a,.sky-ui .tools button{font:inherit;color:var(--dim);background:none;border:0;padding:6px 0;cursor:pointer;text-decoration:none;transition:color .2s}
+.sky-ui .tools a:hover,.sky-ui .tools button:hover{color:var(--moon);text-decoration:none}
+.sky-ui .tools [aria-pressed=true],.sky-ui .tools [aria-pressed=true]:hover{color:var(--lamp)}
+.sky-ui .find{display:flex;align-items:center;gap:8px;padding-bottom:2px;border-bottom:1px solid var(--line);transition:border-color .2s}
+.sky-ui .find:focus-within{border-color:var(--lamp)}
+.sky-ui .find>svg{flex:none;color:var(--dim)}
+.sky-ui .find input{width:9em;padding:5px 0;font:inherit;font-size:14px;color:var(--moon);background:none;border:0;outline:none;-webkit-appearance:none;appearance:none}
+.sky-ui .find input::placeholder{color:var(--dim)}
+.sky-ui .find input::-webkit-search-cancel-button{-webkit-appearance:none}
+.sky-ui .tools .find-btn{display:none}
+.sky-ui .card{position:fixed;left:0;top:0;z-index:4;width:340px;max-width:calc(100vw - 32px);padding:20px 22px;background:var(--glass);border:1px solid var(--line);border-radius:3px;box-shadow:0 24px 70px rgba(2,6,18,.55);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.sky-ui .card[hidden]{display:none}
+.sky-ui .card .wish{margin:0 0 10px;font-size:13px;color:var(--lamp)}
+.sky-ui .card .bayer{margin:0;font-family:var(--fell);font-style:italic;font-size:18px;line-height:1;color:var(--dim)}
+.sky-ui .card .bayer b{margin-right:8px;font-size:40px;font-weight:400;color:var(--moon);vertical-align:-8px}
+.sky-ui .card h2{margin:14px 0 6px;font-family:var(--serif);font-size:19px;line-height:1.5;font-weight:600;letter-spacing:normal}
+.sky-ui .card .dated{margin:0 0 12px;font-size:13px;color:var(--dim)}
+.sky-ui .card .sum{margin:0 0 12px;font-size:14px;line-height:1.85;color:#c6cfe2}
+.sky-ui .card .series{margin:0;font-size:13px;line-height:1.7;color:var(--dim)}
+.sky-ui .card .acts{display:flex;align-items:center;gap:14px;margin-top:16px}
+.sky-ui .card .go{padding:7px 18px;font-size:14px;color:var(--lamp);text-decoration:none;border:1px solid var(--lamp);border-radius:999px;transition:background .2s,color .2s}
+.sky-ui .card .go:hover{color:#1d1406;background:var(--lamp);text-decoration:none}
+.sky-ui .card .keys{font-size:12px;color:var(--dim)}
+.sky-ui .card .x{position:absolute;right:6px;top:6px;width:32px;height:32px;padding:0;font:inherit;font-size:20px;line-height:1;color:var(--dim);background:none;border:0;cursor:pointer}
+.sky-ui .card .x:hover{color:var(--moon)}
+.sky-ui .tip{position:fixed;left:0;top:0;z-index:3;padding:6px 11px;font-size:13px;white-space:nowrap;pointer-events:none;background:var(--glass);border:1px solid var(--line);border-radius:3px;transform:translate(-50%,calc(-100% - 14px))}
+.sky-ui .tip[hidden],.sky-ui .say[hidden]{display:none}
+.sky-ui .tip i{margin-left:10px;font-family:var(--fell);color:var(--dim)}
+.sky-ui .say{position:fixed;left:0;top:0;z-index:3;max-width:15em;padding:8px 13px;font-size:13px;line-height:1.7;pointer-events:none;background:var(--glass);border:1px solid var(--line);border-radius:12px 12px 12px 3px;transform:translateY(-100%)}
+.sky-ui .ruler{position:fixed;left:50%;bottom:calc(12px + env(safe-area-inset-bottom));z-index:2;display:flex;align-items:center;gap:20px;width:min(780px,calc(100vw - 32px));transform:translateX(-50%)}
+.sky-ui #replay{flex:none;padding:6px 0;font:inherit;font-size:14px;color:var(--dim);background:none;border:0;cursor:pointer;transition:color .2s}
+.sky-ui #replay:hover{color:var(--moon)}
+.sky-ui .scale{position:relative;flex:1;height:46px}
+.sky-ui .scale input{position:absolute;left:0;right:0;top:6px;width:100%;height:22px;margin:0;background:none;cursor:pointer;-webkit-appearance:none;appearance:none}
+.sky-ui .scale input:focus-visible{outline:none}
+.sky-ui .scale input::-webkit-slider-runnable-track{height:1px;background:linear-gradient(90deg,rgba(255,184,123,.6),rgba(196,214,255,.6))}
+.sky-ui .scale input::-moz-range-track{height:1px;background:linear-gradient(90deg,rgba(255,184,123,.6),rgba(196,214,255,.6))}
+.sky-ui .scale input::-webkit-slider-thumb{width:13px;height:13px;margin-top:-6px;border-radius:50%;background:var(--lamp);box-shadow:0 0 0 4px rgba(242,180,95,.18),0 0 16px rgba(242,180,95,.6);-webkit-appearance:none}
+.sky-ui .scale input::-moz-range-thumb{width:13px;height:13px;border:0;border-radius:50%;background:var(--lamp);box-shadow:0 0 0 4px rgba(242,180,95,.18),0 0 16px rgba(242,180,95,.6)}
+.sky-ui .scale input:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 2px var(--night),0 0 0 4px var(--lamp)}
+.sky-ui .scale input:focus-visible::-moz-range-thumb{box-shadow:0 0 0 2px var(--night),0 0 0 4px var(--lamp)}
+.sky-ui .ticks{position:absolute;left:6px;right:6px;top:29px;height:16px;pointer-events:none;font-family:var(--fell);font-size:14px;line-height:1;color:var(--dim)}
+.sky-ui .ticks span{position:absolute;top:0;transform:translateX(-50%)}
+.sky-ui .ticks span::before{content:"";position:absolute;left:50%;top:-11px;width:1px;height:5px;background:var(--line)}
+.sky-ui .when{flex:none;min-width:6.6em;font-family:var(--fell);font-style:italic;font-size:16px;text-align:right}
+.sky-ui .empty{position:fixed;left:50%;top:44%;z-index:2;margin:0;font-size:14px;color:var(--dim);transform:translate(-50%,-50%)}
+.sky-ui .head,.sky-ui .ruler,.sky-ui .find,.sky-ui .home{transition:opacity .6s}
+.exposing .sky-ui .head,.exposing .sky-ui .ruler,.exposing .sky-ui .find,.exposing .sky-ui .home{opacity:0;pointer-events:none}
+/* 推进文章前藏起界面,旧画面里只留夜空和准星(一镜到底 dive) */
+.vt-out .sky-ui .head,.vt-out .sky-ui .tools,.vt-out .sky-ui .ruler,.vt-out .sky-ui .card,.vt-out .sky-ui .tip,.vt-out .sky-ui .say{visibility:hidden}
+@media (max-width:640px){
+  .sky-ui .eyebrow::after{display:none}
+  .sky-ui .tools{gap:18px}
+  .sky-ui .find{padding:0;border:0}
+  .sky-ui .find>svg,.sky-ui .find input{display:none}
+  .sky-ui .tools .find-btn{display:grid;place-items:center;width:32px;height:32px;margin:-6px -4px;padding:0}
+  .sky-ui .find.open{position:fixed;left:16px;right:16px;top:12px;z-index:5;padding:4px 12px;background:rgba(9,17,40,.97);border:1px solid var(--lamp);border-radius:3px}
+  .sky-ui .find.open>svg,.sky-ui .find.open input{display:block}
+  .sky-ui .find.open input{flex:1;width:auto;font-size:16px}
+  .sky-ui .find.open .find-btn{display:none}
+  .sky-ui .card{left:12px;right:12px;top:auto;bottom:calc(76px + env(safe-area-inset-bottom));width:auto;max-width:none;max-height:42vh;overflow:auto;padding:16px 18px 14px}
+  .sky-ui .card .bayer b{font-size:32px;vertical-align:-6px}
+  .sky-ui .card h2{margin-top:10px;font-size:17px}
+  .sky-ui .card .sum{font-size:13px;line-height:1.75}
+  .sky-ui .card .acts{margin-top:12px}
+  .sky-ui .card .keys{display:none}
+  .sky-ui .ruler{gap:12px;width:calc(100vw - 24px)}
+  .sky-ui .when{min-width:5.4em;font-size:15px}
+  .sky-ui .ticks span.odd{display:none}
+}
