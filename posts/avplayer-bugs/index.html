@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<title>AVPlayer相关BUG记录 — fatbruin</title>
+<meta name="description" content="AVPlayer 倍速被重置等问题的排查记录:缓冲恢复时手动 play() 带来的副作用。"><meta property="og:type" content="article"><meta property="og:site_name" content="fatbruin"><meta property="og:title" content="AVPlayer相关BUG记录"><meta property="og:description" content="AVPlayer 倍速被重置等问题的排查记录:缓冲恢复时手动 play() 带来的副作用。"><meta property="og:url" content="https://www.umuer.com/posts/avplayer-bugs/"><meta property="og:image" content="https://www.umuer.com/og.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image"><link rel="canonical" href="https://www.umuer.com/posts/avplayer-bugs/">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Noto+Serif+SC:wght@400;600&family=Noto+Sans+SC:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="alternate" type="application/rss+xml" title="fatbruin" href="/rss.xml">
+<script>(function(){var n=null;try{n=localStorage.getItem('fatbruin-night')}catch(e){}var h=new Date().getHours();if(n?n==='1':(h>=19||h<6))document.documentElement.classList.add('night')})()</script>
+<style>@view-transition{navigation:auto}</style><script>/* 一镜到底:小屋、星图、文章之间的跨页过渡(View Transitions。Chrome 126+ / Safari 18.2+,其他浏览器照常跳转)。
+   build.js 把本文件内联进首页、文章页、星图页的 <head>,必须赶在首帧之前注册 pagereveal。
+   只认四段镜头,其余跳转一律跳过过渡、保持原样:
+     ascend   小屋 → 星图  镜头上摇:小屋沉下去,夜空降下来;点的是流星落下的那颗星时,它一路飞到星图里最早一篇的位置
+     descend  星图 → 小屋  反过来
+     dive     星图 → 文章  朝选中的星推近,文章以它为圆心像望远镜的视野一样展开
+     surface  文章 → 星图  浏览器返回时,文章收回成那颗星。首页上方那片天(/#stars)也是星图,一样适用
+   旧页面在点击时写一条记录(后退 / 前进没有点击,就在 pageswap 里按目标地址推断),新页面在 pagereveal 里读出来决定怎么播。
+   动画写在 base.css(首页 / 文章页)和 stars.html(星图)里,按 html.vt-<镜头> 类生效 */
+(function () {
+  var KEY = 'fatbruin-vt', root = document.documentElement;
+  var icon = document.querySelector('link[rel=icon]');
+  var BASE = icon ? new URL('.', icon.href).pathname : '/';
+  var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var FITS = { ascend: ['stars'], descend: ['home'], dive: ['post'], surface: ['stars', 'home'] };
+  function kindOf(path) {
+    if (path.indexOf(BASE) !== 0) return '';
+    var rest = path.slice(BASE.length);
+    if (rest === '' || rest === 'index.html') return 'home';
+    if (/^stars\/(index\.html)?$/.test(rest)) return 'stars';
+    if (/^posts\/[^/]+\/(index\.html)?$/.test(rest)) return 'post';
+    return '';
+  }
+  var here = kindOf(location.pathname);
+  function read() { try { return JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch (e) { return null; } }
+  function fresh(r) { return r && Date.now() - r.t < 6000 ? r : null; }
+  function note(r) { r.t = Date.now(); try { sessionStorage.setItem(KEY, JSON.stringify(r)); } catch (e) {} }
+  // 推近 / 拉远的圆心,以及圆要张多大才能盖满屏幕(镜框按 400px 直径画,放大倍数随之算出)
+  function setVars(x, y) {
+    var R = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)) + 60;
+    root.style.setProperty('--vt-x', x + 'px');
+    root.style.setProperty('--vt-y', y + 'px');
+    root.style.setProperty('--vt-R', R + 'px');
+    root.style.setProperty('--vt-s', ((R - 28) / 200).toFixed(3));
+  }
+  window.fatbruinVT = {
+    note: note, setVars: setVars, here: here,
+    read: function () { return fresh(read()); },
+    // 本页这次导航带来的镜头(pagereveal 之前就能看,页面脚本据此准备首帧)
+    peek: function () { var r = fresh(read()); return r && r.to === location.pathname ? r : null; },
+  };
+  addEventListener('pageswap', function (e) {
+    var url = e.viewTransition && e.activation && e.activation.entry && e.activation.entry.url;
+    if (!url) return;
+    var to = new URL(url), path = to.pathname, r = fresh(read());
+    if (r && r.to === path) return;
+    var there = kindOf(path), sky = there === 'stars' || (there === 'home' && to.hash === '#stars');
+    var k = here === 'home' && there === 'stars' ? 'ascend' : here === 'stars' && there === 'home' ? 'descend' : here === 'post' && sky ? 'surface' : '';
+    if (k) note({ k: k, to: path });
+  });
+  addEventListener('pagereveal', function (e) {
+    var vt = e.viewTransition, r = fresh(read()), k = r && r.to === location.pathname ? r.k : '';
+    try { sessionStorage.removeItem(KEY); } catch (err) {}
+    // 跳过过渡时 ready 会被拒绝,接住它,免得控制台报未处理的 Promise
+    if (vt) vt.ready.catch(function () {});
+    // 回到首页时它得是从往返缓存里原样回来的;重新加载的话首帧只有 loading 遮罩,不值得播
+    var cold = here === 'home' && !document.body.classList.contains('ready');
+    if (!vt || reduce || !FITS[k] || FITS[k].indexOf(here) < 0 || cold) {
+      if (vt) vt.skipTransition();
+      k = '';
+    }
+    if (k) {
+      root.classList.add('vt-' + k);
+      if (r.x != null) setVars(r.x, r.y);
+    }
+    // 页面脚本在这里补细节:星图放那颗飞来的星、对准返回的那颗星。
+    // 结果另存一份:不认 blocking="render" 的浏览器里,星图脚本可能在揭幕之后才跑,启动时自己来取
+    var detail = { kind: k, transition: k ? vt : null };
+    window.fatbruinVT.revealed = detail;
+    dispatchEvent(new CustomEvent('fatbruin:vt', { detail: detail }));
+    if (!k) return;
+    var ring = null;
+    if ((k === 'dive' || k === 'surface') && root.style.getPropertyValue('--vt-x')) {
+      ring = document.body.appendChild(document.createElement('div'));
+      ring.className = 'vt-lens';
+      ring.style.left = root.style.getPropertyValue('--vt-x');
+      ring.style.top = root.style.getPropertyValue('--vt-y');
+    }
+    vt.finished.finally(function () {
+      root.classList.remove('vt-' + k);
+      ['--vt-x', '--vt-y', '--vt-R', '--vt-s'].forEach(function (p) { root.style.removeProperty(p); });
+      if (ring) ring.remove();
+    });
+  });
+})();
+</script>
+<link rel="stylesheet" href="/styles/base.135363ff.css">
+<link rel="stylesheet" href="/styles/post.0bb29940.css"></head>
+<body class="post no-toc">
+<div id="scene"></div>
+<div class="topbar"><div class="navl"><a class="back" href="/#writing">← 回到小屋</a><a class="back nav-fallback" href="/posts/">全部文章 →</a></div><div class="brand">fat<span>bruin</span></div></div>
+<main><article id="art"><p class="meta"><span>2021.08.25</span><span>Tools</span><span>1 分钟</span></p><h1>AVPlayer相关BUG记录</h1><p class="sum">AVPlayer 倍速被重置等问题的排查记录:缓冲恢复时手动 play() 带来的副作用。</p><p>Bug：音频列表顺序播放过程中偶尔出现设置的1.5倍速重置为1</p>
+<p>原因：音频流卡顿暂停并缓冲到了足够可以继续播放的buffer长度后响应<code>playbackLikelyToKeepUp</code> 事件中 手动调用了 <code>player.play()</code> 方法播放音频</p>
+<div class="cb"><span class="cb-l">swift</span><button class="cb-c" type="button" aria-label="复制代码">复制</button><pre><code class="language-swift"><span class="hljs-keyword">if</span> keyPath <span class="hljs-operator">==</span> <span class="hljs-string">&quot;currentItem.playbackLikelyToKeepUp&quot;</span> {
+  <span class="hljs-keyword">if</span> <span class="hljs-keyword">let</span> item <span class="hljs-operator">=</span> currentItem, item.isPlaybackLikelyToKeepUp, playStatus <span class="hljs-operator">==</span> .loading, isPlayerActive {
+    playStatus <span class="hljs-operator">=</span> .playing
+    player.play()
+    <span class="hljs-comment">// 播放之后需增加设置rate的步骤</span>
+    rate <span class="hljs-operator">=</span> <span class="hljs-type">CGFloat</span>(<span class="hljs-type">UserDefaultManager</span>.manager.getAudioRateValue()) 
+  }
+}
+</code></pre>
+</div><p>查看文档可以看到<code>play</code>方法等同于 <code>player.rate = 1</code>，故而导致音频的速率变成了1</p>
+<div class="cb"><span class="cb-l">swift</span><button class="cb-c" type="button" aria-label="复制代码">复制</button><pre><code class="language-swift"><span class="hljs-comment">/*!
+ @method		play
+ @abstract		Signals the desire to begin playback at the current item&#x27;s natural rate.
+ @discussion	Equivalent to setting the value of rate to 1.0.
+ */</span>
+<span class="hljs-operator">-</span> (void)play;
+</code></pre>
+</div><p>总结：api的使用还是需要多看文档不要仅仅看名字就想当然(play = 以当前速率进行继续播放)，简单的api名称并不代表着简单的功能！</p>
+<div class="pnav"><a class="l" href="/posts/ios-ocr/"><small>上一篇</small><b>iOS-OCR实践</b></a><a class="r" href="/posts/xcode-snippets-sync/"><small>下一篇</small><b>Xcode代码块云同步+本地安装脚本</b></a></div></article></main>
+
+<div id="mascot" title="戳一下">
+  <div id="m-say"></div>
+  <button id="m-top" title="回到顶部" aria-label="回到顶部">↑</button>
+</div>
+<script type="module" src="/scene2d.js"></script>
+<script type="module" src="/mascot.js"></script>
+<script>
+addEventListener('keydown', function(e){
+  var P = {"prev":"/posts/ios-ocr/","next":"/posts/xcode-snippets-sync/"};
+  // 灯箱打开时 Esc 只关灯箱,方向键不翻页
+  var lb = document.querySelector('.lb');
+  if (lb) { if (e.key === 'Escape') lb.remove(); return; }
+  if (e.key === 'ArrowLeft'  && P.prev) location.href = P.prev;
+  if (e.key === 'ArrowRight' && P.next) location.href = P.next;
+  if (e.key === 'Escape') location.href = '/#writing';
+});
+</script>
+<script>
+// 大纲高亮:滚动容器是 #art(不是 window),直接按滚动位置算当前节最可靠
+(function(){
+  var toc = document.querySelector('.toc');
+  if (!toc) return;
+  var art = document.getElementById('art');
+  var links = [].slice.call(toc.querySelectorAll('a'));
+  var map = {};
+  // id 本身已是百分号编码,直接用原始 href 做 key,不要 decode
+  links.forEach(function(a){ map[a.getAttribute('href').slice(1)] = a; });
+  var heads = [].slice.call(art.querySelectorAll('h2[id],h3[id]'));
+  if (!heads.length) return;
+  var cur = null;
+
+  function paint(){
+    var top = art.getBoundingClientRect().top + 100;   // 判定线:卡片顶部下方 100px
+    var found = heads[0];
+    for (var i = 0; i < heads.length; i++){
+      if (heads[i].getBoundingClientRect().top <= top) found = heads[i]; else break;
+    }
+    // 已滚到底时强制选中最后一节,否则末节永远高亮不到
+    if (art.scrollTop + art.clientHeight >= art.scrollHeight - 4) found = heads[heads.length - 1];
+    if (found === cur) return;
+    cur = found;
+    links.forEach(function(a){ a.classList.remove('on'); });
+    var a = map[found.id];
+    if (!a) return;
+    a.classList.add('on');
+    var box = a.getBoundingClientRect(), tb = toc.getBoundingClientRect();
+    if (box.top < tb.top || box.bottom > tb.bottom) a.scrollIntoView({block:'nearest'});
+  }
+
+  var tick = false;
+  art.addEventListener('scroll', function(){
+    if (tick) return;
+    tick = true;
+    requestAnimationFrame(function(){ tick = false; paint(); });
+  }, {passive:true});
+
+  toc.addEventListener('click', function(e){
+    var a = e.target.closest('a'); if (!a) return;
+    var t = document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)));
+    if (!t) return;
+    e.preventDefault();
+    art.scrollTo({ top: art.scrollTop + t.getBoundingClientRect().top - art.getBoundingClientRect().top - 24, behavior:'smooth' });
+    history.replaceState(null, '', a.getAttribute('href'));
+  });
+  paint();
+})();
+</script>
+<script>
+// 图片灯箱:点正文图片或 Mermaid 图放大,点击 / Esc / 滚轮关闭
+document.getElementById('art').addEventListener('click', function(e){
+  var t = e.target.closest('img,.mm svg');
+  if (!t || t.closest('a')) return;
+  var lb = document.createElement('div'), c = t.cloneNode(true);
+  lb.className = 'lb';
+  if (c.tagName !== 'IMG') {
+    // SVG 没有固有的"原图尺寸",按视口等比放大
+    var r = t.getBoundingClientRect();
+    var k = Math.min(innerWidth * .92 / r.width, innerHeight * .9 / r.height);
+    c.style.width = r.width * k + 'px';
+    c.style.height = r.height * k + 'px';
+  }
+  lb.appendChild(c);
+  lb.onclick = lb.onwheel = function(){ lb.remove(); };
+  document.body.appendChild(lb);
+});
+</script>
+<script>
+// 代码块复制
+document.addEventListener('click', function(e){
+  var btn = e.target.closest('.cb-c');
+  if (!btn) return;
+  var pre = btn.parentElement.querySelector('pre');
+  if (!pre) return;
+  var text = pre.innerText;
+  var done = function(){
+    btn.textContent = '已复制'; btn.classList.add('ok');
+    setTimeout(function(){ btn.textContent = '复制'; btn.classList.remove('ok'); }, 1600);
+  };
+  // clipboard API 需要安全上下文(https 或 localhost),否则回退到 execCommand
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(done, fallback);
+  } else fallback();
+  function fallback(){
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.cssText = 'position:fixed;opacity:0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); done(); } catch (err) { btn.textContent = '复制失败'; }
+    document.body.removeChild(ta);
+  }
+});
+</script>
+</body></html>

@@ -1,0 +1,202 @@
+/* 星图界面:星图页和首页上方的那片天共用(画布 #sky + .sky-ui 容器里的标题、工具、卡片、时间轴)。
+   规则都挂在 .sky-ui 下,配色变量也定义在它身上:首页有同名的 .eyebrow、.tl-quote 和另一套 --line */
+.sky-ui{--night:#060c20;--moon:#e9edf6;--dim:#97a6c2;--lamp:#f2b45f;--line:rgba(233,237,246,.16);--glass:rgba(9,17,40,.86);--serif:"Noto Serif SC","Songti SC","STSong",serif;--fell:"IM Fell English","Iowan Old Style",Palatino,Georgia,serif;--disp:"Bricolage Grotesque","Noto Sans SC",sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace;font-family:var(--serif);font-size:16px;line-height:normal;color:var(--moon)}
+#sky{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#sky.dragging{cursor:grabbing}
+.exposing #sky{cursor:default}
+.sky-ui :focus-visible{outline:1.5px solid var(--lamp);outline-offset:4px;border-radius:2px}
+/* 左上角说明:沿用站内面板的三段式(等宽眉标带细线 / 展示体四字标题 / 衬线说明),配色换成星图的夜色 */
+.sky-ui .head{position:fixed;left:clamp(16px,3.4vw,44px);top:clamp(14px,3.2vh,36px);z-index:2;width:min(380px,calc(100vw - 32px));pointer-events:none}
+.sky-ui .eyebrow{display:flex;align-items:center;gap:12px;margin:0 0 10px;font-family:var(--mono);font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--dim)}
+.sky-ui .eyebrow::after{content:"";flex:1;height:1px;background:var(--line)}
+.sky-ui .head h1{margin:0 0 12px;font-family:var(--disp);font-weight:600;font-size:clamp(28px,3.4vw,40px);line-height:1.15;letter-spacing:-.03em;color:inherit;text-shadow:none}
+.sky-ui .tl-quote{margin:0;font-family:var(--serif);font-size:15px;line-height:1.7;color:var(--dim)}
+.sky-ui .tl-quote cite{margin-left:6px;white-space:nowrap;font-style:normal;font-size:13px;opacity:.75}
+.sky-ui .tools{position:fixed;right:clamp(16px,3.4vw,44px);top:clamp(14px,3.2vh,36px);z-index:3;display:flex;align-items:center;gap:22px;font-size:14px}
+.sky-ui .tools a,.sky-ui .tools button{font:inherit;color:var(--dim);background:none;border:0;padding:6px 0;cursor:pointer;text-decoration:none;transition:color .2s}
+.sky-ui .tools a:hover,.sky-ui .tools button:hover{color:var(--moon);text-decoration:none}
+.sky-ui .tools [aria-pressed=true],.sky-ui .tools [aria-pressed=true]:hover{color:var(--lamp)}
+.sky-ui .find{display:flex;align-items:center;gap:8px;padding-bottom:2px;border-bottom:1px solid var(--line);transition:border-color .2s}
+.sky-ui .find:focus-within{border-color:var(--lamp)}
+.sky-ui .find>svg{flex:none;color:var(--dim)}
+.sky-ui .find input{width:9em;padding:5px 0;font:inherit;font-size:14px;color:var(--moon);background:none;border:0;outline:none;-webkit-appearance:none;appearance:none}
+.sky-ui .find input::placeholder{color:var(--dim)}
+.sky-ui .find input::-webkit-search-cancel-button{-webkit-appearance:none}
+.sky-ui .tools .find-btn{display:none}
+.sky-ui .card{position:fixed;left:0;top:0;z-index:4;width:340px;max-width:calc(100vw - 32px);padding:20px 22px;background:var(--glass);border:1px solid var(--line);border-radius:3px;box-shadow:0 24px 70px rgba(2,6,18,.55);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.sky-ui .card[hidden]{display:none}
+.sky-ui .card .wish{margin:0 0 10px;font-size:13px;color:var(--lamp)}
+.sky-ui .card .bayer{margin:0;font-family:var(--fell);font-style:italic;font-size:18px;line-height:1;color:var(--dim)}
+.sky-ui .card .bayer b{margin-right:8px;font-size:40px;font-weight:400;color:var(--moon);vertical-align:-8px}
+.sky-ui .card h2{margin:14px 0 6px;font-family:var(--serif);font-size:19px;line-height:1.5;font-weight:600;letter-spacing:normal}
+.sky-ui .card .dated{margin:0 0 12px;font-size:13px;color:var(--dim)}
+.sky-ui .card .sum{margin:0 0 12px;font-size:14px;line-height:1.85;color:#c6cfe2}
+.sky-ui .card .series{margin:0;font-size:13px;line-height:1.7;color:var(--dim)}
+.sky-ui .card .acts{display:flex;align-items:center;gap:14px;margin-top:16px}
+.sky-ui .card .go{padding:7px 18px;font-size:14px;color:var(--lamp);text-decoration:none;border:1px solid var(--lamp);border-radius:999px;transition:background .2s,color .2s}
+.sky-ui .card .go:hover{color:#1d1406;background:var(--lamp);text-decoration:none}
+.sky-ui .card .keys{font-size:12px;color:var(--dim)}
+.sky-ui .card .x{position:absolute;right:6px;top:6px;width:32px;height:32px;padding:0;font:inherit;font-size:20px;line-height:1;color:var(--dim);background:none;border:0;cursor:pointer}
+.sky-ui .card .x:hover{color:var(--moon)}
+.sky-ui .tip{position:fixed;left:0;top:0;z-index:3;padding:6px 11px;font-size:13px;white-space:nowrap;pointer-events:none;background:var(--glass);border:1px solid var(--line);border-radius:3px;transform:translate(-50%,calc(-100% - 14px))}
+.sky-ui .tip[hidden],.sky-ui .say[hidden]{display:none}
+.sky-ui .tip i{margin-left:10px;font-family:var(--fell);color:var(--dim)}
+.sky-ui .say{position:fixed;left:0;top:0;z-index:3;max-width:15em;padding:8px 13px;font-size:13px;line-height:1.7;pointer-events:none;background:var(--glass);border:1px solid var(--line);border-radius:12px 12px 12px 3px;transform:translateY(-100%)}
+.sky-ui .ruler{position:fixed;left:50%;bottom:calc(12px + env(safe-area-inset-bottom));z-index:2;display:flex;align-items:center;gap:20px;width:min(780px,calc(100vw - 32px));transform:translateX(-50%)}
+.sky-ui #replay{flex:none;padding:6px 0;font:inherit;font-size:14px;color:var(--dim);background:none;border:0;cursor:pointer;transition:color .2s}
+.sky-ui #replay:hover{color:var(--moon)}
+.sky-ui .scale{position:relative;flex:1;height:46px}
+.sky-ui .scale input{position:absolute;left:0;right:0;top:6px;width:100%;height:22px;margin:0;background:none;cursor:pointer;-webkit-appearance:none;appearance:none}
+.sky-ui .scale input:focus-visible{outline:none}
+.sky-ui .scale input::-webkit-slider-runnable-track{height:1px;background:linear-gradient(90deg,rgba(255,184,123,.6),rgba(196,214,255,.6))}
+.sky-ui .scale input::-moz-range-track{height:1px;background:linear-gradient(90deg,rgba(255,184,123,.6),rgba(196,214,255,.6))}
+.sky-ui .scale input::-webkit-slider-thumb{width:13px;height:13px;margin-top:-6px;border-radius:50%;background:var(--lamp);box-shadow:0 0 0 4px rgba(242,180,95,.18),0 0 16px rgba(242,180,95,.6);-webkit-appearance:none}
+.sky-ui .scale input::-moz-range-thumb{width:13px;height:13px;border:0;border-radius:50%;background:var(--lamp);box-shadow:0 0 0 4px rgba(242,180,95,.18),0 0 16px rgba(242,180,95,.6)}
+.sky-ui .scale input:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 2px var(--night),0 0 0 4px var(--lamp)}
+.sky-ui .scale input:focus-visible::-moz-range-thumb{box-shadow:0 0 0 2px var(--night),0 0 0 4px var(--lamp)}
+.sky-ui .ticks{position:absolute;left:6px;right:6px;top:29px;height:16px;pointer-events:none;font-family:var(--fell);font-size:14px;line-height:1;color:var(--dim)}
+.sky-ui .ticks span{position:absolute;top:0;transform:translateX(-50%)}
+.sky-ui .ticks span::before{content:"";position:absolute;left:50%;top:-11px;width:1px;height:5px;background:var(--line)}
+.sky-ui .when{flex:none;min-width:6.6em;font-family:var(--fell);font-style:italic;font-size:16px;text-align:right}
+.sky-ui .empty{position:fixed;left:50%;top:44%;z-index:2;margin:0;font-size:14px;color:var(--dim);transform:translate(-50%,-50%)}
+.sky-ui .head,.sky-ui .ruler,.sky-ui .find,.sky-ui .home{transition:opacity .6s}
+.exposing .sky-ui .head,.exposing .sky-ui .ruler,.exposing .sky-ui .find,.exposing .sky-ui .home{opacity:0;pointer-events:none}
+/* 推进文章前藏起界面,旧画面里只留夜空和准星(一镜到底 dive) */
+/* 深空里穿宇航服的小熊和它钻的虫洞 */
+.deep-ui .astro,.deep-ui .deep-acts button,.deep-ui .deep-acts a,#sky,.cockpit *{-webkit-tap-highlight-color:transparent}
+.deep-ui .astro{position:fixed;left:27%;top:62%;z-index:2;width:clamp(96px,8.5vw,150px);aspect-ratio:1;translate:-50% -50%;cursor:pointer;opacity:0;visibility:hidden;transition:opacity .8s,visibility .8s}
+.at-deep .deep-ui .astro{opacity:1;visibility:visible}
+.deep-ui .astro-in{position:relative;width:100%;height:100%;animation:astro-drift 22s ease-in-out infinite}
+.deep-ui .astro img{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity .25s;filter:drop-shadow(0 0 14px rgba(255,150,90,.22));-webkit-user-select:none;user-select:none}
+.deep-ui .astro img.on{opacity:1}
+@keyframes astro-drift{0%,100%{translate:0 0;rotate:-8deg}25%{translate:14px -18px;rotate:2deg}50%{translate:-4px -32px;rotate:9deg}75%{translate:-16px -10px;rotate:-2deg}}
+.deep-ui .hole{position:fixed;z-index:1;width:clamp(240px,22vw,380px);aspect-ratio:1;translate:-50% -50%;pointer-events:none;opacity:0}
+@media (max-width:640px){.deep-ui .astro{width:84px}}
+@media (prefers-reduced-motion:reduce){.deep-ui .astro-in{animation:none}}
+/* 驾驶舱视角(cockpit.js):一张 16:9 的驾驶舱内景铺满屏幕(舷窗抠空),全息 HUD 按图上的位置摆进舷窗。
+   舷窗在图里横向 14.4%~85.6%、纵向 27.5%~74.5%,推进杆在 39% / 86% 附近 */
+.deep-ui .cockpit{--hud:150,205,255;position:fixed;inset:0;container-type:size;z-index:3;overflow:hidden;pointer-events:none;font-family:var(--mono);color:rgb(var(--hud));opacity:0;visibility:hidden;transition:opacity .6s,visibility .6s}
+.at-deep .deep-ui .cockpit.on{opacity:1;visibility:visible}
+.cockpit-on .deep-ui .head{opacity:0!important;pointer-events:none}
+.cockpit-on .deep-ui .astro{display:none}
+.deep-ui .hole.big{z-index:2;width:min(40vw,70vh)}
+.cockpit-on .deep-ui .deep-acts{z-index:4;width:auto;padding:4px 22px;bottom:calc(10px + env(safe-area-inset-bottom));background:rgba(6,12,26,.78);border:1px solid rgba(150,205,255,.25);border-radius:999px}
+.cockpit-on .deep-ui .deep-acts button,.cockpit-on .deep-ui .deep-acts a{color:rgba(var(--hud,150,205,255),.85);text-shadow:0 0 8px rgba(150,205,255,.5)}
+.deep-ui .deep-acts .cock[aria-pressed=true]{color:var(--lamp)!important}
+.cockpit .stage{--sw:max(100cqw,177.78cqh);--sh:max(100cqh,56.25cqw);position:absolute;left:50%;top:50%;width:var(--sw);height:var(--sh);translate:-50% -50%}
+.cockpit .flow{position:absolute;z-index:1;left:14.4%;top:27.5%;width:71.2%;height:47%;pointer-events:none}
+/* 巡航:舱体跟着飞船很慢地漂、微微侧倾,后面的星空不动,看得出在走 */
+.cockpit.on .stage{animation:cruise 14s ease-in-out infinite}
+@keyframes cruise{0%,100%{transform:translate(0,0) rotate(0deg) scale(1.012)}25%{transform:translate(3px,-4px) rotate(.18deg) scale(1.012)}50%{transform:translate(-2px,-6px) rotate(-.1deg) scale(1.014)}75%{transform:translate(-4px,-2px) rotate(-.22deg) scale(1.012)}}
+.cockpit .frame{position:absolute;inset:0;z-index:2;width:100%;height:100%;pointer-events:none;-webkit-user-select:none;user-select:none}
+.cockpit .hud-label{margin:0 0 6px;font-size:10px;letter-spacing:.22em;text-transform:uppercase;opacity:.7}
+.cockpit section{position:absolute;z-index:1;pointer-events:auto;padding:10px 12px;border:1px solid rgba(var(--hud),.28);background:linear-gradient(180deg,rgba(20,40,70,.3),rgba(8,16,32,.2));box-shadow:inset 0 0 24px rgba(var(--hud),.06)}
+.cockpit a{color:rgb(var(--hud));text-decoration:none}
+.cockpit a:hover{color:#fff;text-decoration:none}
+.cockpit .hud-top{position:absolute;z-index:1;left:50%;top:31.5%;display:flex;gap:28px;font-size:12px;letter-spacing:.12em;translate:-50% 0;opacity:.85}
+.cockpit .hud-top b{font-weight:500;color:#e6f2ff}
+.cockpit .hud-radar{left:21%;top:33%;width:11%;padding:10px 10px 8px}
+.cockpit .hud-radar .hud-label{display:flex;justify-content:space-between}
+.cockpit .hud-radar .brg{letter-spacing:.1em;color:#dff0ff;opacity:.9}
+.cockpit .hud-radar canvas{display:block;width:100%;aspect-ratio:1;cursor:crosshair}
+.cockpit .hud-comms{right:21%;top:33%;display:flex;flex-direction:column;gap:5px;font-size:13px}
+/* 前进四:直接按在图里那根推进杆上 */
+.cockpit .lever{position:absolute;z-index:3;left:36.6%;top:76.5%;width:5.4%;height:15%;padding:0;font:inherit;color:inherit;pointer-events:auto;cursor:pointer;background:radial-gradient(ellipse at 50% 45%,rgba(var(--hud),.18),transparent 65%);border:0;border-radius:12px;transition:background .3s}
+.cockpit .lever b{position:absolute;left:50%;bottom:calc(100% + 6px);opacity:0;transition:opacity .2s;pointer-events:none;padding:3px 10px;font-family:var(--serif);font-size:14px;font-weight:600;letter-spacing:.12em;white-space:nowrap;color:#e6f2ff;translate:-50% 0;text-shadow:0 0 10px rgba(var(--hud),.9),0 0 2px #000}
+.cockpit .lever:hover b,.cockpit .lever:focus-visible b{opacity:1}
+.cockpit .lever:hover{background:radial-gradient(ellipse at 50% 45%,rgba(var(--hud),.38),transparent 70%)}
+.cockpit .lever.pulled{background:radial-gradient(ellipse at 50% 60%,rgba(255,190,120,.55),transparent 70%)}
+.cockpit .lever.pulled b{color:#ffd2a0;border-color:rgba(255,190,120,.8)}
+/* 锁定:在舷窗里展开全息特写,右侧是扫描读数 */
+.cockpit .hud-lock{--c:150,205,255;position:absolute;z-index:1;left:18%;top:34%;width:64%;height:35%;display:flex;align-items:center;justify-content:center;gap:3%;pointer-events:none;background:radial-gradient(circle at 42% 50%,rgba(2,4,12,.75),rgba(2,4,12,.4) 45%,transparent 75%)}
+.cockpit .hud-lock[hidden]{display:none}
+.cockpit .lock-view{position:relative;height:94%;aspect-ratio:1}
+.cockpit .lock-view img{width:100%;height:100%;mix-blend-mode:screen;-webkit-mask:radial-gradient(circle,#000 55%,transparent 72%);mask:radial-gradient(circle,#000 55%,transparent 72%);animation:body-breathe 9s ease-in-out infinite}
+.cockpit .lock-view .br{position:absolute;width:30px;height:30px;border:solid rgba(var(--c),.85);border-width:0}
+.cockpit .lock-view .tl{left:0;top:0;border-left-width:2px;border-top-width:2px}
+.cockpit .lock-view .tr{right:0;top:0;border-right-width:2px;border-top-width:2px}
+.cockpit .lock-view .bl{left:0;bottom:0;border-left-width:2px;border-bottom-width:2px}
+.cockpit .lock-view .br2{right:0;bottom:0;border-right-width:2px;border-bottom-width:2px}
+.cockpit .lock-view .scan{position:absolute;left:4%;right:4%;height:2px;top:0;background:linear-gradient(90deg,transparent,rgba(var(--c),.9),transparent);box-shadow:0 0 12px rgba(var(--c),.8);opacity:0}
+.cockpit .lock-info{width:clamp(220px,18%,300px);pointer-events:auto;padding:14px 16px;border-left:2px solid rgba(var(--c),.8);background:linear-gradient(90deg,rgba(var(--c),.12),transparent)}
+.cockpit .lock-info h3{margin:6px 0 2px;font-family:var(--disp);font-size:26px;font-weight:600;letter-spacing:-.01em;color:#fff;text-shadow:0 0 18px rgba(var(--c),.6)}
+.cockpit .lock-info .kind{margin:0 0 12px;font-size:12px;letter-spacing:.14em;color:rgb(var(--c))}
+.cockpit .lock-info dl{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;margin:0 0 14px;font-size:12px}
+.cockpit .lock-info dt{opacity:.65}
+.cockpit .lock-info dd{margin:0;font-family:var(--serif);font-size:13px;line-height:1.55;color:#dceaff}
+.cockpit .lock-info dd ul{margin:0;padding-left:1.1em}
+.cockpit .lock-x{position:absolute;right:22%;top:0;width:30px;height:30px;pointer-events:auto;font:inherit;font-size:20px;line-height:1;color:rgb(var(--hud));background:rgba(8,16,32,.5);border:1px solid rgba(var(--hud),.4);cursor:pointer}
+.cockpit .hud-lock.in .lock-view{animation:lock-in .7s cubic-bezier(.2,.9,.3,1) both}
+.cockpit .hud-lock.in .lock-view .scan{animation:lock-scan 1.1s ease-in-out .15s both}
+.cockpit .hud-lock.in .lock-info{animation:lock-info .6s ease-out .35s both}
+@keyframes lock-in{from{opacity:0;scale:1.35;filter:blur(6px)}to{opacity:1;scale:1;filter:none}}
+@keyframes lock-scan{0%{top:0;opacity:0}15%{opacity:1}85%{opacity:1}100%{top:100%;opacity:0}}
+@keyframes lock-info{from{opacity:0;translate:-14px 0}to{opacity:1;translate:0 0}}
+@keyframes body-breathe{0%,100%{scale:1;filter:brightness(1)}50%{scale:1.03;filter:brightness(1.12)}}
+/* 前进四:星线从舷窗中心往外拉开 */
+.cockpit .hud-jump{position:absolute;z-index:1;left:14.4%;top:27.5%;width:71.2%;height:47%;overflow:hidden;pointer-events:none;opacity:0}
+.cockpit .hud-jump::before{content:"";position:absolute;inset:-60%;background:repeating-conic-gradient(from 0deg at 50% 50%,rgba(200,225,255,0) 0deg,rgba(200,225,255,.6) .35deg,rgba(200,225,255,0) .8deg,rgba(200,225,255,0) 3.1deg);-webkit-mask:radial-gradient(circle,transparent 6%,#000 30%,transparent 70%);mask:radial-gradient(circle,transparent 6%,#000 30%,transparent 70%)}
+.cockpit .hud-jump.go{animation:hud-jump 1.5s cubic-bezier(.5,0,.3,1)}
+.cockpit .hud-jump.go::before{animation:hud-jump-in 1.5s cubic-bezier(.5,0,.3,1)}
+@keyframes hud-jump{0%{opacity:0}25%{opacity:1}100%{opacity:0}}
+@keyframes hud-jump-in{from{scale:.4}to{scale:2.2}}
+/* 开机:驾驶舱先从暗处亮起,HUD 再依次点亮 */
+.cockpit.on .frame{animation:frame-on 1s ease-out both}
+.cockpit.on section,.cockpit.on .hud-top{animation:hud-boot .6s ease-out both}
+.cockpit.on .hud-top{animation-delay:.5s}.cockpit.on .hud-radar{animation-delay:.6s}
+.cockpit.on .hud-comms{animation-delay:.7s}
+@keyframes frame-on{from{opacity:0;filter:brightness(.2)}to{opacity:1;filter:none}}
+@keyframes hud-boot{0%{opacity:0;filter:brightness(3)}40%{opacity:.4}55%{opacity:.1}100%{opacity:1;filter:none}}
+/* 手机竖屏:驾驶舱整体转 90° 铺满屏幕,把手机横过来看就是横屏驾驶舱。
+   驾驶舱里的尺寸都按容器(cq*)算,转过来比例照样对;底部按钮条跟着转到驾驶舱的底边(屏幕左侧) */
+.cockpit-rot .deep-ui .cockpit{inset:auto;left:50%;top:50%;width:100vh;height:100vw;width:100dvh;translate:-50% -50%;rotate:90deg}
+.cockpit-rot .deep-ui .deep-acts{left:calc(24px + env(safe-area-inset-left));top:50%;bottom:auto;width:auto;translate:-50% -50%;rotate:90deg}
+.cockpit-rot .deep-ui .hole.big{width:min(40vh,70vw)}
+@media (hover:none){.cockpit .lever b{opacity:1}}
+/* 矮的驾驶舱(手机横屏、转过来的竖屏):雷达放大,读数缩小,顶部读数让位给锁定框 */
+@container (max-height:500px){
+  /* 舷窗太小:雷达、通讯、读数贴到可见区域的边角,叠在舱框上,垫一层半透明底 */
+  .cockpit .stage{--edge:calc((var(--sh) - 100cqh) / 2 + 8px)}
+  .cockpit .hud-radar,.cockpit .hud-comms,.cockpit .hud-top{z-index:3;background:rgba(5,10,22,.72);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);border-color:rgba(var(--hud),.35)}
+  .cockpit .hud-radar{left:calc((var(--sw) - 100cqw) / 2 + 8px);top:var(--edge);width:34cqh;padding:6px}
+  .cockpit .hud-radar .brg{display:none}
+  .cockpit .hud-label{margin-bottom:3px;font-size:8px;letter-spacing:.14em}
+  .cockpit .hud-comms{right:calc((var(--sw) - 100cqw) / 2 + 8px);top:var(--edge);padding:6px 10px;font-size:11px;gap:3px}
+  .cockpit .hud-top{top:var(--edge);gap:14px;padding:4px 10px;font-size:10px;border:1px solid rgba(var(--hud),.35)}
+  .cockpit .hud-lock{left:22%;width:56%}
+  .cockpit .lock-info{width:46%;padding:8px 10px}
+  .cockpit .lock-info h3{margin:2px 0 0;font-size:18px}
+  .cockpit .lock-info .kind{margin-bottom:6px;font-size:10px}
+  .cockpit .lock-info dl{gap:4px 8px;margin:0;font-size:10px}
+  .cockpit .lock-info dd{font-size:11px;line-height:1.4}
+  .cockpit .lock-x{right:0;top:auto;bottom:0;width:24px;height:24px;font-size:16px}
+  .cockpit .lever b{font-size:12px}
+}
+@media (prefers-reduced-motion:reduce){.cockpit *,.cockpit *::before{animation:none!important}}
+/* 深空:到站后才浮出标题和底部操作 */
+.deep-ui .head,.deep-ui .deep-acts{opacity:0;transition:opacity .5s}
+.at-deep .deep-ui .head,.at-deep .deep-ui .deep-acts{opacity:1}
+.deep-ui .deep-acts{justify-content:center;gap:28px;padding-bottom:12px}
+.deep-ui .deep-acts button,.deep-ui .deep-acts a{padding:6px 0;font:inherit;font-size:14px;color:var(--dim);background:none;border:0;cursor:pointer;text-decoration:none;transition:color .2s}
+.deep-ui .deep-acts button:hover,.deep-ui .deep-acts a:hover{color:var(--moon);text-decoration:none}
+.vt-out .sky-ui .head,.vt-out .sky-ui .tools,.vt-out .sky-ui .ruler,.vt-out .sky-ui .card,.vt-out .sky-ui .tip,.vt-out .sky-ui .say{visibility:hidden}
+@media (max-width:640px){
+  .sky-ui .eyebrow::after{display:none}
+  .sky-ui .tools{gap:18px}
+  .sky-ui .find{padding:0;border:0}
+  .sky-ui .find>svg,.sky-ui .find input{display:none}
+  .sky-ui .tools .find-btn{display:grid;place-items:center;width:32px;height:32px;margin:-6px -4px;padding:0}
+  .sky-ui .find.open{position:fixed;left:16px;right:16px;top:12px;z-index:5;padding:4px 12px;background:rgba(9,17,40,.97);border:1px solid var(--lamp);border-radius:3px}
+  .sky-ui .find.open>svg,.sky-ui .find.open input{display:block}
+  .sky-ui .find.open input{flex:1;width:auto;font-size:16px}
+  .sky-ui .find.open .find-btn{display:none}
+  .sky-ui .card{left:12px;right:12px;top:auto;bottom:calc(76px + env(safe-area-inset-bottom));width:auto;max-width:none;max-height:42vh;overflow:auto;padding:16px 18px 14px}
+  .sky-ui .card .bayer b{font-size:32px;vertical-align:-6px}
+  .sky-ui .card h2{margin-top:10px;font-size:17px}
+  .sky-ui .card .sum{font-size:13px;line-height:1.75}
+  .sky-ui .card .acts{margin-top:12px}
+  .sky-ui .card .keys{display:none}
+  .sky-ui .ruler{gap:12px;width:calc(100vw - 24px)}
+  .sky-ui .when{min-width:5.4em;font-size:15px}
+  .sky-ui .ticks span.odd{display:none}
+}

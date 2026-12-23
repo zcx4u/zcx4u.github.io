@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<title>代码廉价了，决策没有：AI 时代的跨端协作重构 — fatbruin</title>
+<meta name="description" content="AI 抹平了跨端改代码的门槛，靠摩擦维持的协作秩序随之失效；与其说服对方，不如让每个需求只有一个负责人，把各端的专业能力写成 agent 规则。"><meta property="og:type" content="article"><meta property="og:site_name" content="fatbruin"><meta property="og:title" content="代码廉价了，决策没有：AI 时代的跨端协作重构"><meta property="og:description" content="AI 抹平了跨端改代码的门槛，靠摩擦维持的协作秩序随之失效；与其说服对方，不如让每个需求只有一个负责人，把各端的专业能力写成 agent 规则。"><meta property="og:url" content="https://www.umuer.com/posts/cheap-code-costly-decisions/"><meta property="og:image" content="https://www.umuer.com/og.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image"><link rel="canonical" href="https://www.umuer.com/posts/cheap-code-costly-decisions/">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Noto+Serif+SC:wght@400;600&family=Noto+Sans+SC:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="alternate" type="application/rss+xml" title="fatbruin" href="/rss.xml">
+<script>(function(){var n=null;try{n=localStorage.getItem('fatbruin-night')}catch(e){}var h=new Date().getHours();if(n?n==='1':(h>=19||h<6))document.documentElement.classList.add('night')})()</script>
+<style>@view-transition{navigation:auto}</style><script>/* 一镜到底:小屋、星图、文章之间的跨页过渡(View Transitions。Chrome 126+ / Safari 18.2+,其他浏览器照常跳转)。
+   build.js 把本文件内联进首页、文章页、星图页的 <head>,必须赶在首帧之前注册 pagereveal。
+   只认四段镜头,其余跳转一律跳过过渡、保持原样:
+     ascend   小屋 → 星图  镜头上摇:小屋沉下去,夜空降下来;点的是流星落下的那颗星时,它一路飞到星图里最早一篇的位置
+     descend  星图 → 小屋  反过来
+     dive     星图 → 文章  朝选中的星推近,文章以它为圆心像望远镜的视野一样展开
+     surface  文章 → 星图  浏览器返回时,文章收回成那颗星。首页上方那片天(/#stars)也是星图,一样适用
+   旧页面在点击时写一条记录(后退 / 前进没有点击,就在 pageswap 里按目标地址推断),新页面在 pagereveal 里读出来决定怎么播。
+   动画写在 base.css(首页 / 文章页)和 stars.html(星图)里,按 html.vt-<镜头> 类生效 */
+(function () {
+  var KEY = 'fatbruin-vt', root = document.documentElement;
+  var icon = document.querySelector('link[rel=icon]');
+  var BASE = icon ? new URL('.', icon.href).pathname : '/';
+  var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var FITS = { ascend: ['stars'], descend: ['home'], dive: ['post'], surface: ['stars', 'home'] };
+  function kindOf(path) {
+    if (path.indexOf(BASE) !== 0) return '';
+    var rest = path.slice(BASE.length);
+    if (rest === '' || rest === 'index.html') return 'home';
+    if (/^stars\/(index\.html)?$/.test(rest)) return 'stars';
+    if (/^posts\/[^/]+\/(index\.html)?$/.test(rest)) return 'post';
+    return '';
+  }
+  var here = kindOf(location.pathname);
+  function read() { try { return JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch (e) { return null; } }
+  function fresh(r) { return r && Date.now() - r.t < 6000 ? r : null; }
+  function note(r) { r.t = Date.now(); try { sessionStorage.setItem(KEY, JSON.stringify(r)); } catch (e) {} }
+  // 推近 / 拉远的圆心,以及圆要张多大才能盖满屏幕(镜框按 400px 直径画,放大倍数随之算出)
+  function setVars(x, y) {
+    var R = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)) + 60;
+    root.style.setProperty('--vt-x', x + 'px');
+    root.style.setProperty('--vt-y', y + 'px');
+    root.style.setProperty('--vt-R', R + 'px');
+    root.style.setProperty('--vt-s', ((R - 28) / 200).toFixed(3));
+  }
+  window.fatbruinVT = {
+    note: note, setVars: setVars, here: here,
+    read: function () { return fresh(read()); },
+    // 本页这次导航带来的镜头(pagereveal 之前就能看,页面脚本据此准备首帧)
+    peek: function () { var r = fresh(read()); return r && r.to === location.pathname ? r : null; },
+  };
+  addEventListener('pageswap', function (e) {
+    var url = e.viewTransition && e.activation && e.activation.entry && e.activation.entry.url;
+    if (!url) return;
+    var to = new URL(url), path = to.pathname, r = fresh(read());
+    if (r && r.to === path) return;
+    var there = kindOf(path), sky = there === 'stars' || (there === 'home' && to.hash === '#stars');
+    var k = here === 'home' && there === 'stars' ? 'ascend' : here === 'stars' && there === 'home' ? 'descend' : here === 'post' && sky ? 'surface' : '';
+    if (k) note({ k: k, to: path });
+  });
+  addEventListener('pagereveal', function (e) {
+    var vt = e.viewTransition, r = fresh(read()), k = r && r.to === location.pathname ? r.k : '';
+    try { sessionStorage.removeItem(KEY); } catch (err) {}
+    // 跳过过渡时 ready 会被拒绝,接住它,免得控制台报未处理的 Promise
+    if (vt) vt.ready.catch(function () {});
+    // 回到首页时它得是从往返缓存里原样回来的;重新加载的话首帧只有 loading 遮罩,不值得播
+    var cold = here === 'home' && !document.body.classList.contains('ready');
+    if (!vt || reduce || !FITS[k] || FITS[k].indexOf(here) < 0 || cold) {
+      if (vt) vt.skipTransition();
+      k = '';
+    }
+    if (k) {
+      root.classList.add('vt-' + k);
+      if (r.x != null) setVars(r.x, r.y);
+    }
+    // 页面脚本在这里补细节:星图放那颗飞来的星、对准返回的那颗星。
+    // 结果另存一份:不认 blocking="render" 的浏览器里,星图脚本可能在揭幕之后才跑,启动时自己来取
+    var detail = { kind: k, transition: k ? vt : null };
+    window.fatbruinVT.revealed = detail;
+    dispatchEvent(new CustomEvent('fatbruin:vt', { detail: detail }));
+    if (!k) return;
+    var ring = null;
+    if ((k === 'dive' || k === 'surface') && root.style.getPropertyValue('--vt-x')) {
+      ring = document.body.appendChild(document.createElement('div'));
+      ring.className = 'vt-lens';
+      ring.style.left = root.style.getPropertyValue('--vt-x');
+      ring.style.top = root.style.getPropertyValue('--vt-y');
+    }
+    vt.finished.finally(function () {
+      root.classList.remove('vt-' + k);
+      ['--vt-x', '--vt-y', '--vt-R', '--vt-s'].forEach(function (p) { root.style.removeProperty(p); });
+      if (ring) ring.remove();
+    });
+  });
+})();
+</script>
+<link rel="stylesheet" href="/styles/base.135363ff.css">
+<link rel="stylesheet" href="/styles/post.0bb29940.css"></head>
+<body class="post">
+<div id="scene"></div>
+<div class="topbar"><div class="navl"><a class="back" href="/#writing">← 回到小屋</a><a class="back nav-fallback" href="/posts/">全部文章 →</a></div><div class="brand">fat<span>bruin</span></div></div>
+<main><nav class="toc" aria-label="目录"><p class="toc-h">目录</p><ol><li class="l2"><a href="#%E4%B8%80%E3%80%81%E5%BC%95%E5%AD%90%EF%BC%9A%E4%B8%80%E5%9C%BA%E8%B0%81%E4%B9%9F%E8%AF%B4%E6%9C%8D%E4%B8%8D%E4%BA%86%E8%B0%81%E7%9A%84%E4%BA%89%E8%AE%BA">一、引子：一场谁也说服不了谁的争论</a></li><li class="l2"><a href="#%E4%BA%8C%E3%80%81%E4%B8%BA%E4%BB%80%E4%B9%88-ai-%E6%97%B6%E4%BB%A3%E7%9A%84%E5%88%86%E6%AD%A7%E6%9B%B4%E9%9A%BE%E6%94%B6%E6%95%9B">二、为什么 AI 时代的分歧更难收敛</a></li><li class="l2"><a href="#%E4%B8%89%E3%80%81%E8%BD%AC%E6%8A%98%EF%BC%9A%E4%B8%8D%E5%86%8D%E8%AF%95%E5%9B%BE%E8%AF%B4%E6%9C%8D%EF%BC%8C%E8%80%8C%E6%98%AF%E5%8F%96%E6%B6%88%E9%9C%80%E8%A6%81%E5%8D%8F%E8%B0%83%E7%9A%84%E7%8E%AF%E8%8A%82">三、转折：不再试图说服，而是取消需要协调的环节</a></li><li class="l2"><a href="#%E5%9B%9B%E3%80%81%E6%96%B9%E6%A1%88%EF%BC%9A%E6%AF%8F%E4%B8%AA%E9%9C%80%E6%B1%82%E5%8F%AA%E6%9C%89%E4%B8%80%E4%B8%AA%E8%B4%9F%E8%B4%A3%E4%BA%BA">四、方案：每个需求只有一个负责人</a></li><li class="l2"><a href="#%E4%BA%94%E3%80%81%E9%98%B2%E6%8A%A4%E6%8E%AA%E6%96%BD%EF%BC%9A%E5%88%AB%E8%AE%A9%E5%8D%95%E4%BA%BA%E5%85%A8%E7%AB%AF%E5%8F%98%E6%88%90%E5%8D%95%E4%BA%BA%E5%9F%8B%E9%9B%B7">五、防护措施：别让单人全端变成单人埋雷</a></li><li class="l2"><a href="#%E5%85%AD%E3%80%81%E5%86%8D%E5%BE%80%E5%89%8D%E4%B8%80%E6%AD%A5%EF%BC%9A%E7%BB%84%E7%BB%87%E5%92%8C%E7%AE%A1%E7%90%86%E6%96%B9%E5%BC%8F%E7%9A%84%E5%8F%98%E5%8C%96">六、再往前一步：组织和管理方式的变化</a></li><li class="l2"><a href="#%E4%B8%83%E3%80%81%E5%86%B7%E9%9D%99%E6%83%B3%E6%83%B3%EF%BC%9A%E4%BB%A3%E4%BB%B7%E5%92%8C%E8%BE%B9%E7%95%8C">七、冷静想想：代价和边界</a></li><li class="l2"><a href="#%E7%BB%93%E5%B0%BE%EF%BC%9A%E5%B0%8A%E9%87%8D%E7%9A%84%E5%9F%BA%E7%A1%80%E5%8F%98%E4%BA%86">结尾：尊重的基础变了</a></li><li class="l2"><a href="#%E5%8F%82%E8%80%83">参考</a></li></ol><a class="toc-all" href="/posts/">全部文章 →</a></nav><article id="art"><p class="meta"><span>2026.12.23</span><span>Agent</span><span>14 分钟</span></p><h1>代码廉价了，决策没有：AI 时代的跨端协作重构</h1><p class="sum">AI 抹平了跨端改代码的门槛，靠摩擦维持的协作秩序随之失效；与其说服对方，不如让每个需求只有一个负责人，把各端的专业能力写成 agent 规则。</p><h2 id="%E4%B8%80%E3%80%81%E5%BC%95%E5%AD%90%EF%BC%9A%E4%B8%80%E5%9C%BA%E8%B0%81%E4%B9%9F%E8%AF%B4%E6%9C%8D%E4%B8%8D%E4%BA%86%E8%B0%81%E7%9A%84%E4%BA%89%E8%AE%BA" tabindex="-1">一、引子：一场谁也说服不了谁的争论 <a class="anchor" href="#%E4%B8%80%E3%80%81%E5%BC%95%E5%AD%90%EF%BC%9A%E4%B8%80%E5%9C%BA%E8%B0%81%E4%B9%9F%E8%AF%B4%E6%9C%8D%E4%B8%8D%E4%BA%86%E8%B0%81%E7%9A%84%E4%BA%89%E8%AE%BA">#</a></h2>
+<p>作为一名 iOS 开发，我最近经历了一次不太愉快的跨端协作冲突。</p>
+<p>事情的起因并不复杂。我们两端（iOS 和 Android）共用一个 Flutter 模块。前段时间，我为一个需求做了第一版实现，改动落在了这个 Flutter 模块里。后来，另一端的同事在跟进第二版时，对这个模块做了大规模修改，直接废弃了我第一版的设计。</p>
+<p>这原本可以通过讨论解决，但真正坐下来对齐时，我们却陷入了一场谁也说服不了谁的争论。我们两个都在用 AI agent 设计方案和编写代码，讨论时分歧很大，各自都能摆出一整套严密的逻辑，谁也无法认同对方。</p>
+<p>冲突刚发生时，我的第一反应很情绪化，也很直白：大家都用 agent 设计和写代码，跨端修改变得轻而易举，过去那种因为“不熟对方领域”而保持的互相尊重，基础已经不存在了；更糟糕的是，每个人背后都有 SOTA 模型撑腰，都觉得自己比别人更会用 agent，于是谁也听不进谁的意见。</p>
+<p>但冷静下来复盘后，我发现自己最初的判断搞错了方向。问题不在人，在结构。</p>
+<h2 id="%E4%BA%8C%E3%80%81%E4%B8%BA%E4%BB%80%E4%B9%88-ai-%E6%97%B6%E4%BB%A3%E7%9A%84%E5%88%86%E6%AD%A7%E6%9B%B4%E9%9A%BE%E6%94%B6%E6%95%9B" tabindex="-1">二、为什么 AI 时代的分歧更难收敛 <a class="anchor" href="#%E4%BA%8C%E3%80%81%E4%B8%BA%E4%BB%80%E4%B9%88-ai-%E6%97%B6%E4%BB%A3%E7%9A%84%E5%88%86%E6%AD%A7%E6%9B%B4%E9%9A%BE%E6%94%B6%E6%95%9B">#</a></h2>
+<p>回顾过去，移动端开发之间之所以能保持克制，往往靠的不是多高尚的修养，而是实实在在的摩擦。以前你想去改另一端的代码，得配环境、看懂不熟悉的语言和框架，稍微动一点核心逻辑就怕改崩。因为成本高、心里没底，所以自然会先问一声、先让一步。AI 时代真正失去的，是这种靠技术门槛维持的克制，而不是尊重本身。</p>
+<p>当门槛消失后，有三个因素把原本普通的技术分歧成倍放大了：</p>
+<p><strong>第一是推理过程私有化。</strong> 以前做方案设计，讨论发生在人和人之间，你在白板上画图、在会议室里争论，哪怕最后没完全采纳对方的意见，共识也是在这个过程里顺带建立起来的。现在不一样了，方案是在人和 agent 的多轮对话里成形的。另一端的同事只看得到最终提交的代码，看不到我和 agent 推演过的边界条件和取舍。于是双方都很容易产生同一种错觉：“我的方案是深思熟虑的，对方的只是 AI 随便生成的。”讨论的对象换成了 AI，两个人之间反而失去了共同的上下文。</p>
+<p><strong>第二是各自的 agent 都在替自己说话。</strong> 大语言模型有一个众所周知的倾向，叫做 sycophancy（顺着用户说）。你问它“第一版设计好在哪里”，它就会洋洋洒洒地论证第一版的优雅；对方问它“第一版有什么问题”，它就会精准地挑出第一版的各种毛病。于是，双方都带着逻辑完整、表述漂亮的论证走上谈判桌。过去一个方案如果有漏洞，人自己心里会发虚，语气自然会软下来；现在漏洞被模型流畅的文字盖住了，每个人都觉得自己无懈可击。</p>
+<p><strong>第三是 AI 让人高估自己。</strong> 有一项关于 AI 与元认知的研究（Daniela Fernandes 等，2025）发现，人们在使用 AI 做逻辑推理题时，成绩确实提高了，但对自己成绩的高估幅度更大；而且，AI 素养越高的人，自我评估反而越不准。在工程协作里也是如此，我们因为驾驭了强大的工具，很容易把模型的能力误判成自己的判断力，从而在面对异议时更加固执。</p>
+<p>再加上“先斩后奏”变得太容易了。以前要跨端大改一个模块，得花上好几天，期间总有机会在站会或代码评审前被别人察觉、叫停；现在借助 agent，重构可能就是一个下午的事，等别人发现时，代码已经改完了。</p>
+<p>在这样的背景下，我们的争论注定没有结果。事后复盘，我发现这场对话里至少混杂了三层问题：</p>
+<p>技术层、流程层和情绪层被搅在了一起。我真正的委屈其实在流程层——“为什么没有提前对齐就把第一版推翻了？”但出于工程师的习惯，争论却发生在技术层——“到底谁的方案更好？”这就导致了一个死结：哪怕对方的方案在技术上确实更合理，我也没法直接认下来，因为那样仿佛等于承认“不先对齐就推翻也没关系”；而对方听到的，只是“你就是想让自己的方案赢”。</p>
+<p>双方的参照点也完全不同。我把第一版当作已经存在的“现状”，认为既然要推翻，第二版就必须拿出压倒性的证据证明自己更好；而对方很可能把第一版当作了探索性的“草稿”，认为第二版才是正式设计。两个人都觉得举证责任在对方身上，论证再充分也说服不了彼此。</p>
+<p>更底层的，是情绪里混着的三种心理机制：一是损失厌恶，已经做出来的东西被拿走，痛感远大于获得同等新东西的收益；二是心理所有权，自己投入过时间和心血的代码不知不觉就成了“我的”，被大规模废弃就像领地被闯入；三是身份威胁，在“会用 agent”成了新的能力标尺之后，方案被否定，很容易被潜意识解读为“我的能力被否定了”。</p>
+<p>后来还有一个让我印象很深的细节。我把这次冲突的经过拿去问 AI，想听听它的分析。它的第一句话就提醒我：“你带着结论来问，我天然会顺着你说。”这句话像一盆冷水，恰好印证了前面提到的 sycophancy。连 AI 自己都知道，它不能当这场争论的裁判。</p>
+<h2 id="%E4%B8%89%E3%80%81%E8%BD%AC%E6%8A%98%EF%BC%9A%E4%B8%8D%E5%86%8D%E8%AF%95%E5%9B%BE%E8%AF%B4%E6%9C%8D%EF%BC%8C%E8%80%8C%E6%98%AF%E5%8F%96%E6%B6%88%E9%9C%80%E8%A6%81%E5%8D%8F%E8%B0%83%E7%9A%84%E7%8E%AF%E8%8A%82" tabindex="-1">三、转折：不再试图说服，而是取消需要协调的环节 <a class="anchor" href="#%E4%B8%89%E3%80%81%E8%BD%AC%E6%8A%98%EF%BC%9A%E4%B8%8D%E5%86%8D%E8%AF%95%E5%9B%BE%E8%AF%B4%E6%9C%8D%EF%BC%8C%E8%80%8C%E6%98%AF%E5%8F%96%E6%B6%88%E9%9C%80%E8%A6%81%E5%8D%8F%E8%B0%83%E7%9A%84%E7%8E%AF%E8%8A%82">#</a></h2>
+<p>想通了这些，我意识到“说服对方”其实是在错误的层面解决问题。既然冲突的根源在于协作门槛消失后暴露出来的结构性缺陷，那么解法也必须是结构性的。</p>
+<p>这里不得不提康威定律（Melvin Conway，1968）：系统的结构会反映团队的沟通结构。我们过去按端分工（iOS 归 iOS，Android 归 Android），中间夹着一个共用的 Flutter 模块。这种分工意味着，几乎每一个跨端需求都要在人和人之间交接一次，而且在公共模块上，天然留出了一块“谁都可以改、但没人真正拍板”的灰色地带。在 AI 之前，高昂的跨端修改成本掩盖了这个矛盾；AI 之后，矛盾彻底爆发了。</p>
+<p>既然 AI 已经大幅降低了“一个人吃透所有端”的门槛，为什么还要维持按端分工的旧结构呢？这其实和敏捷开发里 LeSS（Large-Scale Scrum）推崇的特性团队（Feature Team）思路非常相似。只是在过去，即便按功能组队，你也得在团队里配齐 iOS、Android 等各端的人；而在今天，借助 agent，一个人就能端到端地负责一个完整的跨端需求。</p>
+<p>于是，我们没有再继续争论第一版和第二版孰优孰劣，而是做了一个很干脆的约定：这个项目后续由另一端的同事全权负责，我不再参与；反过来，接下来由我负责的其他需求，我也直接动手修改 Android 端的代码。</p>
+<p>从“互相说服”转向“取消需要协调的环节”，冲突瞬间就消失了。</p>
+<h2 id="%E5%9B%9B%E3%80%81%E6%96%B9%E6%A1%88%EF%BC%9A%E6%AF%8F%E4%B8%AA%E9%9C%80%E6%B1%82%E5%8F%AA%E6%9C%89%E4%B8%80%E4%B8%AA%E8%B4%9F%E8%B4%A3%E4%BA%BA" tabindex="-1">四、方案：每个需求只有一个负责人 <a class="anchor" href="#%E5%9B%9B%E3%80%81%E6%96%B9%E6%A1%88%EF%BC%9A%E6%AF%8F%E4%B8%AA%E9%9C%80%E6%B1%82%E5%8F%AA%E6%9C%89%E4%B8%80%E4%B8%AA%E8%B4%9F%E8%B4%A3%E4%BA%BA">#</a></h2>
+<p>要把这种端到端负责的模式跑顺，不能只靠口头上的“各管各的”，需要把两条原则明确分开来看：</p>
+<ul>
+<li><strong>第一条原则：所有需求都只有一个负责人，由负责人拍板、对结果负责。</strong> 这一条没有例外，可以覆盖所有需求。</li>
+<li><strong>第二条原则：大多数需求由负责人一个人完成所有端。</strong> 这一条允许有例外。</li>
+</ul>
+<p>判断一个需求能不能完全由单人包干，标准很简单：这个需求里，有没有哪一块是不熟悉这一端的人用 agent 写出来、出了问题自己也发现不了的？如果有，就把这一块作为子任务拆出去，交给熟悉那一端的同事，把输入输出接口说清楚。但关键在于，最终的决定权仍然在需求负责人手里——不要因为拆了一个子任务，就退回过去那种按端分工、互相扯皮的老路。</p>
+<p>具体到日常研发里，大概有五类例外需要特殊处理：</p>
+<ul>
+<li><strong>需求太大，一个人排不进工期：</strong> 这时应该按子功能拆，而不是按端拆。拆出来的每一块，依然由一个人负责它在所有端的实现。</li>
+<li><strong>需要深入某一端底层能力的工作：</strong> 比如 iOS 的扩展、小组件、后台任务，Android 的前台服务和后台限制，以及性能与内存优化、系统新版本适配、应用商店上架审核合规等。这些领域的水太深，交给熟悉那一端的人更稳妥。</li>
+<li><strong>公共代码和基础架构：</strong> 共用模块的核心架构、基础组件，应该交给专门的平台维护者去动，而不是让各个业务需求的负责人随手修改。</li>
+<li><strong>高风险流程：</strong> 涉及登录鉴权、支付、数据迁移、隐私合规这类一旦出错后果严重的流程，负责人不熟悉的那一端，必须有熟悉的人做代码 review。</li>
+<li><strong>线上紧急问题：</strong> 系统层面的崩溃谁熟悉谁上，救火第一；如果是业务逻辑的 bug，依然归属对应的需求负责人去修。</li>
+</ul>
+<p>最后还有一条底线：不需要征求意见，不等于不需要通知。如果你在推进需求时确实修改了公共代码，发一条简短的通知同步一下，但不用停下来等审批。既保证了透明，又不拖慢节奏。</p>
+<h2 id="%E4%BA%94%E3%80%81%E9%98%B2%E6%8A%A4%E6%8E%AA%E6%96%BD%EF%BC%9A%E5%88%AB%E8%AE%A9%E5%8D%95%E4%BA%BA%E5%85%A8%E7%AB%AF%E5%8F%98%E6%88%90%E5%8D%95%E4%BA%BA%E5%9F%8B%E9%9B%B7" tabindex="-1">五、防护措施：别让单人全端变成单人埋雷 <a class="anchor" href="#%E4%BA%94%E3%80%81%E9%98%B2%E6%8A%A4%E6%8E%AA%E6%96%BD%EF%BC%9A%E5%88%AB%E8%AE%A9%E5%8D%95%E4%BA%BA%E5%85%A8%E7%AB%AF%E5%8F%98%E6%88%90%E5%8D%95%E4%BA%BA%E5%9F%8B%E9%9B%B7">#</a></h2>
+<p>一个人负责所有端，听起来很爽，但如果缺少护栏，很快就会变成“单人埋雷”。AI agent 写出来的代码往往“看起来能跑”，但在你不熟悉的那一端，WebView 的兼容性差异、代码混淆规则、后台进程被系统回收这类坑，仅靠目测和常规编译是很难发现的。</p>
+<p>为了兜住底线，配套的防护措施必须跟上：</p>
+<ul>
+<li><strong>列出公共代码清单：</strong> 明确哪些目录和文件属于公共资产，在工具层配置好，只要有相关改动就自动通知对应的人。</li>
+<li><strong>弥补不熟悉那一端的质量盲区：</strong> 不能只信写代码时的那个 agent。可以引入 AI 对抗式 review（换一个角度或提示词专门挑刺），加上跨仓库的接口检查、两端的 E2E 冒烟测试，以及必不可少的真机自测。</li>
+<li><strong>分工必须公开：</strong> 两个人私下的口头约定是最容易失效的。需求负责人是谁、涉及哪些仓库，都要白纸黑字写进需求管理系统。更重要的是，测试提的 bug 要按需求派给负责人，而不是习惯性地按端派发。</li>
+<li><strong>防止知识只在一个人脑子里：</strong> 既然需求从头到尾只经过一个人的手，每个需求结束后，最好留下一页简短的决策记录，说明当时为什么这么做、放弃了什么方案，方便后来的人查证。</li>
+</ul>
+<h2 id="%E5%85%AD%E3%80%81%E5%86%8D%E5%BE%80%E5%89%8D%E4%B8%80%E6%AD%A5%EF%BC%9A%E7%BB%84%E7%BB%87%E5%92%8C%E7%AE%A1%E7%90%86%E6%96%B9%E5%BC%8F%E7%9A%84%E5%8F%98%E5%8C%96" tabindex="-1">六、再往前一步：组织和管理方式的变化 <a class="anchor" href="#%E5%85%AD%E3%80%81%E5%86%8D%E5%BE%80%E5%89%8D%E4%B8%80%E6%AD%A5%EF%BC%9A%E7%BB%84%E7%BB%87%E5%92%8C%E7%AE%A1%E7%90%86%E6%96%B9%E5%BC%8F%E7%9A%84%E5%8F%98%E5%8C%96">#</a></h2>
+<p>如果再往深处想一层，这种协作方式的变化，其实正在重塑团队里“专业能力”的存在形态。</p>
+<p>过去，平台专家的价值往往体现在“把关的权力”上——你的方案得过我这一关，代码得我 review 通过才能合并。权力和个人绑定在一起，就很容易演变成“谁说了算”的争执。而在 AI 时代，专业能力应该从把关的权力，变成可以共享的规则。把各端的编码规范、架构约束和历史上踩过的坑，直接写进代码仓库里的 agent 规则文件（比如 <code>CLAUDE.md</code>、<code>AGENTS.md</code>）和检查清单里。这样一来，无论哪个需求的负责人、用什么 agent 去改哪一端的代码，这些规则都会被自动遵守。</p>
+<p>顺着这个思路，团队里的角色也会自然分化成两种：一种是<strong>需求负责人</strong>，负责端到端的业务交付；另一种是<strong>平台维护者</strong>，专注维护架构、公共代码、规则文件和 CI 流水线，不直接接具体业务需求。这恰好对应了《Team Topologies》里提到的“流对齐团队（Stream-aligned Team）”和“平台团队（Platform Team）”。</p>
+<p>对技术管理者来说，整个研发流程的瓶颈，已经从“写代码”彻底转移到了“验证”。管理的重心也必须跟着变：不再是每天忙着协调各端的人对齐、交接、盯排期，而是把精力放在定目标、划边界和建防护网上。</p>
+<p>而且这笔效率账一定要算全。单人全端省下来的是大量的沟通协调成本，但新增的是验证成本和公共代码的维护成本。如果只享受了 vibe coding 带来的快感，防护网却没建起来，今天省下来的协调时间，迟早会以线上 bug 和返工的形式加倍还回去。</p>
+<h2 id="%E4%B8%83%E3%80%81%E5%86%B7%E9%9D%99%E6%83%B3%E6%83%B3%EF%BC%9A%E4%BB%A3%E4%BB%B7%E5%92%8C%E8%BE%B9%E7%95%8C" tabindex="-1">七、冷静想想：代价和边界 <a class="anchor" href="#%E4%B8%83%E3%80%81%E5%86%B7%E9%9D%99%E6%83%B3%E6%83%B3%EF%BC%9A%E4%BB%A3%E4%BB%B7%E5%92%8C%E8%BE%B9%E7%95%8C">#</a></h2>
+<p>把这套模式推向极端，也不得不保持一点清醒。</p>
+<p>一方面，对于管理层来说，研发效率的大幅提升是一把双刃剑，它很可能直接转化为缩编的理由。作为一线研发，与其抗拒变化，不如主动去做定义和驾驭这套协作模式的人，而不是被它取代的人。</p>
+<p>另一方面，在日常工作里，有一种做法看起来最省情绪，那就是“等另一端做完，我再照搬过来”。但实际上，这会把你放在最弱的位置上：整体交付周期变长了，继承过来的设计未必适合自己这一端，连对方的 bug 也一并搬了过来，而且你的角色在团队眼里很容易退化成单纯的“移植”。</p>
+<p>当然，这套方案也不是放之四海而皆准的银弹。它最适合的，还是团队规模相对较小、需要同时覆盖多端、并且之间共用了一些模块的场景。如果业务极其复杂、团队已经大到必须深度垂直分工，边界划分的颗粒度就需要重新设计。</p>
+<h2 id="%E7%BB%93%E5%B0%BE%EF%BC%9A%E5%B0%8A%E9%87%8D%E7%9A%84%E5%9F%BA%E7%A1%80%E5%8F%98%E4%BA%86" tabindex="-1">结尾：尊重的基础变了 <a class="anchor" href="#%E7%BB%93%E5%B0%BE%EF%BC%9A%E5%B0%8A%E9%87%8D%E7%9A%84%E5%9F%BA%E7%A1%80%E5%8F%98%E4%BA%86">#</a></h2>
+<p>回到文章开头我最初的那个判断。现在再看，团队之间的尊重并没有因为 AI 的介入而消失，它只是换了一个基础——从过去那种人与人之间靠技术门槛维持的相互谦让，换成了明确的规则和共享的上下文。</p>
+<p>说到底，代码廉价了，决策没有。</p>
+<p>如果你所在的团队也正在经历类似的跨端磨合，不妨先从这三件事做起：</p>
+<ul>
+<li><strong>列出公共代码清单：</strong> 明确哪些改动必须触发自动通知，把隐性的领地变成显性的边界。</li>
+<li><strong>写好仓库里的 agent 规则：</strong> 把你过去口头强调的规范和踩过的坑沉淀下来，让所有人的 agent 都能替你把关。</li>
+<li><strong>给每个需求指定唯一的负责人：</strong> 明确拍板权和验证责任，用结构去化解那些本不该发生的争执。</li>
+</ul>
+<h2 id="%E5%8F%82%E8%80%83" tabindex="-1">参考 <a class="anchor" href="#%E5%8F%82%E8%80%83">#</a></h2>
+<ul>
+<li>Mrinank Sharma 等，《Towards Understanding Sycophancy in Language Models》，2023</li>
+<li>Daniela Fernandes 等，《AI makes you smarter but none the wiser: The disconnect between performance and metacognition》，Computers in Human Behavior，2025</li>
+<li>Melvin Conway，《How Do Committees Invent?》，1968（康威定律）</li>
+<li>Matthew Skelton、Manuel Pais，《Team Topologies》，2019</li>
+<li>Craig Larman、Bas Vodde，LeSS（特性团队）</li>
+</ul>
+<div class="pnav"><span class="l"><small>上一篇</small><b>已是最新</b></span><a class="r" href="/posts/superagent-goals/"><small>下一篇</small><b>节点住进一个 Claude：superagent 从派命令到派目标</b></a></div></article></main>
+
+<div id="mascot" title="戳一下">
+  <div id="m-say"></div>
+  <button id="m-top" title="回到顶部" aria-label="回到顶部">↑</button>
+</div>
+<script type="module" src="/scene2d.js"></script>
+<script type="module" src="/mascot.js"></script>
+<script>
+addEventListener('keydown', function(e){
+  var P = {"prev":null,"next":"/posts/superagent-goals/"};
+  // 灯箱打开时 Esc 只关灯箱,方向键不翻页
+  var lb = document.querySelector('.lb');
+  if (lb) { if (e.key === 'Escape') lb.remove(); return; }
+  if (e.key === 'ArrowLeft'  && P.prev) location.href = P.prev;
+  if (e.key === 'ArrowRight' && P.next) location.href = P.next;
+  if (e.key === 'Escape') location.href = '/#writing';
+});
+</script>
+<script>
+// 大纲高亮:滚动容器是 #art(不是 window),直接按滚动位置算当前节最可靠
+(function(){
+  var toc = document.querySelector('.toc');
+  if (!toc) return;
+  var art = document.getElementById('art');
+  var links = [].slice.call(toc.querySelectorAll('a'));
+  var map = {};
+  // id 本身已是百分号编码,直接用原始 href 做 key,不要 decode
+  links.forEach(function(a){ map[a.getAttribute('href').slice(1)] = a; });
+  var heads = [].slice.call(art.querySelectorAll('h2[id],h3[id]'));
+  if (!heads.length) return;
+  var cur = null;
+
+  function paint(){
+    var top = art.getBoundingClientRect().top + 100;   // 判定线:卡片顶部下方 100px
+    var found = heads[0];
+    for (var i = 0; i < heads.length; i++){
+      if (heads[i].getBoundingClientRect().top <= top) found = heads[i]; else break;
+    }
+    // 已滚到底时强制选中最后一节,否则末节永远高亮不到
+    if (art.scrollTop + art.clientHeight >= art.scrollHeight - 4) found = heads[heads.length - 1];
+    if (found === cur) return;
+    cur = found;
+    links.forEach(function(a){ a.classList.remove('on'); });
+    var a = map[found.id];
+    if (!a) return;
+    a.classList.add('on');
+    var box = a.getBoundingClientRect(), tb = toc.getBoundingClientRect();
+    if (box.top < tb.top || box.bottom > tb.bottom) a.scrollIntoView({block:'nearest'});
+  }
+
+  var tick = false;
+  art.addEventListener('scroll', function(){
+    if (tick) return;
+    tick = true;
+    requestAnimationFrame(function(){ tick = false; paint(); });
+  }, {passive:true});
+
+  toc.addEventListener('click', function(e){
+    var a = e.target.closest('a'); if (!a) return;
+    var t = document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)));
+    if (!t) return;
+    e.preventDefault();
+    art.scrollTo({ top: art.scrollTop + t.getBoundingClientRect().top - art.getBoundingClientRect().top - 24, behavior:'smooth' });
+    history.replaceState(null, '', a.getAttribute('href'));
+  });
+  paint();
+})();
+</script>
+<script>
+// 图片灯箱:点正文图片或 Mermaid 图放大,点击 / Esc / 滚轮关闭
+document.getElementById('art').addEventListener('click', function(e){
+  var t = e.target.closest('img,.mm svg');
+  if (!t || t.closest('a')) return;
+  var lb = document.createElement('div'), c = t.cloneNode(true);
+  lb.className = 'lb';
+  if (c.tagName !== 'IMG') {
+    // SVG 没有固有的"原图尺寸",按视口等比放大
+    var r = t.getBoundingClientRect();
+    var k = Math.min(innerWidth * .92 / r.width, innerHeight * .9 / r.height);
+    c.style.width = r.width * k + 'px';
+    c.style.height = r.height * k + 'px';
+  }
+  lb.appendChild(c);
+  lb.onclick = lb.onwheel = function(){ lb.remove(); };
+  document.body.appendChild(lb);
+});
+</script>
+<script>
+// 代码块复制
+document.addEventListener('click', function(e){
+  var btn = e.target.closest('.cb-c');
+  if (!btn) return;
+  var pre = btn.parentElement.querySelector('pre');
+  if (!pre) return;
+  var text = pre.innerText;
+  var done = function(){
+    btn.textContent = '已复制'; btn.classList.add('ok');
+    setTimeout(function(){ btn.textContent = '复制'; btn.classList.remove('ok'); }, 1600);
+  };
+  // clipboard API 需要安全上下文(https 或 localhost),否则回退到 execCommand
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(done, fallback);
+  } else fallback();
+  function fallback(){
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.cssText = 'position:fixed;opacity:0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); done(); } catch (err) { btn.textContent = '复制失败'; }
+    document.body.removeChild(ta);
+  }
+});
+</script>
+</body></html>

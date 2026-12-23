@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<title>星图 — fatbruin</title>
+<meta name="description" content="fatbruin 的 45 篇文章画成一片夜空:每颗星是一篇文章,越亮写得越长,越蓝写得越近。"><meta property="og:type" content="website"><meta property="og:site_name" content="fatbruin"><meta property="og:title" content="星图 — fatbruin"><meta property="og:description" content="fatbruin 的 45 篇文章画成一片夜空:每颗星是一篇文章,越亮写得越长,越蓝写得越近。"><meta property="og:url" content="https://www.umuer.com/stars/"><meta property="og:image" content="https://www.umuer.com/og-stars.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image"><link rel="canonical" href="https://www.umuer.com/stars/">
+<meta name="theme-color" content="#060c20">
+<script>/* 一镜到底:小屋、星图、文章之间的跨页过渡(View Transitions。Chrome 126+ / Safari 18.2+,其他浏览器照常跳转)。
+   build.js 把本文件内联进首页、文章页、星图页的 <head>,必须赶在首帧之前注册 pagereveal。
+   只认四段镜头,其余跳转一律跳过过渡、保持原样:
+     ascend   小屋 → 星图  镜头上摇:小屋沉下去,夜空降下来;点的是流星落下的那颗星时,它一路飞到星图里最早一篇的位置
+     descend  星图 → 小屋  反过来
+     dive     星图 → 文章  朝选中的星推近,文章以它为圆心像望远镜的视野一样展开
+     surface  文章 → 星图  浏览器返回时,文章收回成那颗星。首页上方那片天(/#stars)也是星图,一样适用
+   旧页面在点击时写一条记录(后退 / 前进没有点击,就在 pageswap 里按目标地址推断),新页面在 pagereveal 里读出来决定怎么播。
+   动画写在 base.css(首页 / 文章页)和 stars.html(星图)里,按 html.vt-<镜头> 类生效 */
+(function () {
+  var KEY = 'fatbruin-vt', root = document.documentElement;
+  var icon = document.querySelector('link[rel=icon]');
+  var BASE = icon ? new URL('.', icon.href).pathname : '/';
+  var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var FITS = { ascend: ['stars'], descend: ['home'], dive: ['post'], surface: ['stars', 'home'] };
+  function kindOf(path) {
+    if (path.indexOf(BASE) !== 0) return '';
+    var rest = path.slice(BASE.length);
+    if (rest === '' || rest === 'index.html') return 'home';
+    if (/^stars\/(index\.html)?$/.test(rest)) return 'stars';
+    if (/^posts\/[^/]+\/(index\.html)?$/.test(rest)) return 'post';
+    return '';
+  }
+  var here = kindOf(location.pathname);
+  function read() { try { return JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch (e) { return null; } }
+  function fresh(r) { return r && Date.now() - r.t < 6000 ? r : null; }
+  function note(r) { r.t = Date.now(); try { sessionStorage.setItem(KEY, JSON.stringify(r)); } catch (e) {} }
+  // 推近 / 拉远的圆心,以及圆要张多大才能盖满屏幕(镜框按 400px 直径画,放大倍数随之算出)
+  function setVars(x, y) {
+    var R = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)) + 60;
+    root.style.setProperty('--vt-x', x + 'px');
+    root.style.setProperty('--vt-y', y + 'px');
+    root.style.setProperty('--vt-R', R + 'px');
+    root.style.setProperty('--vt-s', ((R - 28) / 200).toFixed(3));
+  }
+  window.fatbruinVT = {
+    note: note, setVars: setVars, here: here,
+    read: function () { return fresh(read()); },
+    // 本页这次导航带来的镜头(pagereveal 之前就能看,页面脚本据此准备首帧)
+    peek: function () { var r = fresh(read()); return r && r.to === location.pathname ? r : null; },
+  };
+  addEventListener('pageswap', function (e) {
+    var url = e.viewTransition && e.activation && e.activation.entry && e.activation.entry.url;
+    if (!url) return;
+    var to = new URL(url), path = to.pathname, r = fresh(read());
+    if (r && r.to === path) return;
+    var there = kindOf(path), sky = there === 'stars' || (there === 'home' && to.hash === '#stars');
+    var k = here === 'home' && there === 'stars' ? 'ascend' : here === 'stars' && there === 'home' ? 'descend' : here === 'post' && sky ? 'surface' : '';
+    if (k) note({ k: k, to: path });
+  });
+  addEventListener('pagereveal', function (e) {
+    var vt = e.viewTransition, r = fresh(read()), k = r && r.to === location.pathname ? r.k : '';
+    try { sessionStorage.removeItem(KEY); } catch (err) {}
+    // 跳过过渡时 ready 会被拒绝,接住它,免得控制台报未处理的 Promise
+    if (vt) vt.ready.catch(function () {});
+    // 回到首页时它得是从往返缓存里原样回来的;重新加载的话首帧只有 loading 遮罩,不值得播
+    var cold = here === 'home' && !document.body.classList.contains('ready');
+    if (!vt || reduce || !FITS[k] || FITS[k].indexOf(here) < 0 || cold) {
+      if (vt) vt.skipTransition();
+      k = '';
+    }
+    if (k) {
+      root.classList.add('vt-' + k);
+      if (r.x != null) setVars(r.x, r.y);
+    }
+    // 页面脚本在这里补细节:星图放那颗飞来的星、对准返回的那颗星。
+    // 结果另存一份:不认 blocking="render" 的浏览器里,星图脚本可能在揭幕之后才跑,启动时自己来取
+    var detail = { kind: k, transition: k ? vt : null };
+    window.fatbruinVT.revealed = detail;
+    dispatchEvent(new CustomEvent('fatbruin:vt', { detail: detail }));
+    if (!k) return;
+    var ring = null;
+    if ((k === 'dive' || k === 'surface') && root.style.getPropertyValue('--vt-x')) {
+      ring = document.body.appendChild(document.createElement('div'));
+      ring.className = 'vt-lens';
+      ring.style.left = root.style.getPropertyValue('--vt-x');
+      ring.style.top = root.style.getPropertyValue('--vt-y');
+    }
+    vt.finished.finally(function () {
+      root.classList.remove('vt-' + k);
+      ['--vt-x', '--vt-y', '--vt-R', '--vt-s'].forEach(function (p) { root.style.removeProperty(p); });
+      if (ring) ring.remove();
+    });
+  });
+})();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Noto+Serif+SC:wght@400;600&family=Noto+Sans+SC:wght@400;500&family=JetBrains+Mono:wght@400;500&family=IM+Fell+English:ital@0;1&display=swap" rel="stylesheet">
+<style>
+:root{--night:#060c20;--moon:#e9edf6;--dim:#97a6c2;--lamp:#f2b45f;--line:rgba(233,237,246,.16);--glass:rgba(9,17,40,.86);--serif:"Noto Serif SC","Songti SC","STSong",serif;--fell:"IM Fell English","Iowan Old Style",Palatino,Georgia,serif;--disp:"Bricolage Grotesque","Noto Sans SC",sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--night);color:var(--moon)}
+html{overscroll-behavior:none}
+body{font-family:var(--serif);-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:1.5px solid var(--lamp);outline-offset:4px;border-radius:2px}
+.sky-ui .head,.sky-ui .tools,.sky-ui .ruler{opacity:0;transition:opacity .9s}
+.ready .sky-ui .head,.ready .sky-ui .tools,.ready .sky-ui .ruler{opacity:1}
+.index{position:fixed;left:-10000px;top:0;width:1px;height:1px;overflow:hidden}
+.index:focus-within{left:16px;top:16px;bottom:16px;z-index:9;width:min(420px,calc(100vw - 32px));height:auto;padding:8px 20px 20px;overflow:auto;background:rgba(7,13,32,.97);border:1px solid var(--line);border-radius:3px}
+.index h2{margin:18px 0 6px;font-family:var(--fell);font-style:italic;font-weight:400;font-size:20px;color:var(--dim)}
+.index ul{margin:0;padding:0;list-style:none}
+.index li{padding:4px 0;font-size:14px;line-height:1.6}
+.index a{color:var(--moon);text-decoration:none}
+.index a:hover,.index a:focus-visible{color:var(--lamp)}
+.index time{margin-left:8px;font-family:var(--fell);color:var(--dim)}
+/* 一镜到底(templates/vt.js):星图作为新页面的两段镜头。ascend:小屋沉下去、夜空降下来,流星那颗星飞到最早一篇的位置;
+   surface:从文章返回,文章收回成那颗星,星图从推近的状态拉回原位 */
+@view-transition{navigation:auto}
+@property --vt-r{syntax:'<length>';inherits:false;initial-value:0px}
+html.vt-ascend::view-transition-old(root),html.vt-ascend::view-transition-new(root){animation-duration:1.2s;animation-timing-function:cubic-bezier(.65,0,.35,1);animation-fill-mode:both}
+html.vt-ascend::view-transition-old(root){animation-name:vt-room-down}
+html.vt-ascend::view-transition-new(root){animation-name:vt-sky-down}
+html.vt-ascend::view-transition-group(vt-star){animation-duration:1.2s;animation-timing-function:cubic-bezier(.5,0,.2,1)}
+html.vt-ascend::view-transition-old(vt-star),html.vt-ascend::view-transition-new(vt-star){animation-duration:1.2s}
+@keyframes vt-room-down{60%{opacity:0}to{transform:translateY(46vh);opacity:0;filter:blur(8px)}}
+@keyframes vt-sky-down{from{transform:translateY(-32vh);opacity:0}40%{opacity:.15}}
+html.vt-surface::view-transition-old(root),html.vt-surface::view-transition-new(root){mix-blend-mode:normal;animation-duration:.9s;animation-timing-function:cubic-bezier(.55,0,.2,1);animation-fill-mode:both}
+html.vt-surface::view-transition-old(root){z-index:1;animation-name:vt-close;-webkit-mask-image:radial-gradient(circle at var(--vt-x) var(--vt-y),#000 calc(var(--vt-r) - 56px),transparent var(--vt-r));mask-image:radial-gradient(circle at var(--vt-x) var(--vt-y),#000 calc(var(--vt-r) - 56px),transparent var(--vt-r))}
+html.vt-surface::view-transition-new(root){animation-name:vt-pull;transform-origin:var(--vt-x) var(--vt-y)}
+html.vt-surface::view-transition-new(vt-lens){animation:vt-lens-close .9s cubic-bezier(.55,0,.2,1) both}
+@keyframes vt-close{from{--vt-r:var(--vt-R)}to{--vt-r:0px}}
+@keyframes vt-pull{from{transform:scale(2.4)}}
+@keyframes vt-lens-close{from{transform:scale(var(--vt-s));opacity:0}30%{opacity:1}to{transform:scale(0);opacity:1}}
+/* 飞来的那颗星:和首页流星落下的星同一个样子,颜色换成最早一篇的暖色 */
+.vt-star{position:fixed;z-index:6;width:44px;height:44px;margin:-22px 0 0 -22px;pointer-events:none;view-transition-name:vt-star}
+.vt-star::before{content:"";position:absolute;inset:7px;border-radius:50%;background:radial-gradient(closest-side,#fff 0 14%,rgba(var(--c),.9) 26%,rgba(var(--c),.3) 55%,rgba(var(--c),0))}
+.vt-star::after{content:"";position:absolute;inset:-2px;background:linear-gradient(90deg,rgba(255,255,255,0),rgba(255,255,255,.85),rgba(255,255,255,0)) center/48px 1.5px no-repeat,linear-gradient(0deg,rgba(255,255,255,0),rgba(255,255,255,.85),rgba(255,255,255,0)) center/1.5px 48px no-repeat}
+.vt-lens{position:fixed;z-index:9;width:400px;height:400px;margin:-200px 0 0 -200px;border-radius:50%;border:1.5px solid rgba(242,180,95,.9);box-shadow:0 0 30px 6px rgba(242,180,95,.35),inset 0 0 30px 4px rgba(242,180,95,.28);pointer-events:none;view-transition-name:vt-lens}
+</style>
+<link rel="stylesheet" href="/styles/sky.c987127b.css">
+<noscript><style>html,body{overflow:auto}#sky,body .sky-ui .tools,body .sky-ui .ruler{display:none}body .sky-ui .head{opacity:1;position:static;padding:32px 20px 0}.index{position:static;width:auto;height:auto;max-width:560px;margin:0 auto;padding:0 20px 40px;overflow:visible}</style></noscript>
+</head>
+<body data-sky="page">
+<canvas id="sky" aria-hidden="true"></canvas>
+<div class="sky-ui">
+<header class="head"><p class="eyebrow">Stars / 星图</p><h1>星海拾遗</h1><blockquote class="tl-quote">不积跬步,无以至千里;不积小流,无以成江海。<cite>——《荀子·劝学》</cite></blockquote></header>
+<nav class="tools" aria-label="星图操作">
+<div class="find"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="m11 11 3.5 3.5"/></svg><input id="q" type="search" placeholder="找一颗星" aria-label="按标题找文章" autocomplete="off" enterkeyhint="search"><button class="find-btn" type="button" aria-label="找一颗星"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="m11 11 3.5 3.5"/></svg></button></div>
+<button id="exposure" type="button" aria-pressed="false">长曝光</button>
+<button id="sound" type="button" aria-pressed="false">声音</button>
+<a class="home" href="/">回到小屋</a>
+</nav>
+<div id="tip" class="tip" hidden></div>
+<div id="say" class="say" role="status" hidden></div>
+<section id="card" class="card" aria-live="polite" hidden></section>
+<p id="empty" class="empty" hidden>没有找到这颗星，换个词试试。</p>
+<div class="ruler">
+<button id="replay" type="button">重放</button>
+<div class="scale"><input id="time" type="range" min="0" max="1000" value="1000" aria-label="时间"><div class="ticks" id="ticks" aria-hidden="true"></div></div>
+<output id="when" class="when" for="time">至今</output>
+</div>
+</div>
+<nav class="index" aria-label="全部文章"><h2>Agent</h2><ul><li><a href="/posts/cheap-code-costly-decisions/">代码廉价了，决策没有：AI 时代的跨端协作重构</a><time>2026.12.23</time></li><li><a href="/posts/superagent-goals/">节点住进一个 Claude：superagent 从派命令到派目标</a><time>2026.12.19</time></li><li><a href="/posts/superagent-nodes/">给 superagent 接管局域网 Mac 集群：本地只留大脑，重活全丢给算力节点</a><time>2026.12.15</time></li><li><a href="/posts/personal-superagent/">个人 superagent 的思考与实践</a><time>2026.11.18</time></li><li><a href="/posts/agent-05-prototype-to-production/">AI-Agent 白皮书 5 - Prototype to Production</a><time>2025.12.23</time></li><li><a href="/posts/agent-04-quality/">AI-Agent 白皮书 4 - Agent Quality</a><time>2025.12.21</time></li><li><a href="/posts/agent-03-context-engineering/">AI-Agent 白皮书 3 - Context Engineering: Sessions &amp; Memory</a><time>2025.12.20</time></li><li><a href="/posts/agent-02-tools-mcp/">AI-Agent 白皮书 2 - Agent Tools &amp; Interoperability with MCP</a><time>2025.12.19</time></li><li><a href="/posts/agent-01-introduction/">AI-Agent 白皮书 1 - Introduction to Agents whitepaper</a><time>2025.12.18</time></li><li><a href="/posts/chatgpt-handbook/">ChatGPT使用技巧手册</a><time>2024.01.15</time></li></ul><h2>Testing</h2><ul><li><a href="/posts/app-testing-e2e-04-ai-drive-real-device/">APP自动化测试实践 E2E·04：让 AI 直接操作真机 App——注入式 stub 的思路与取舍</a><time>2026.10.09</time></li><li><a href="/posts/app-testing-e2e-03-llm-appium-plugin/">APP自动化测试实践 E2E·03：让大模型来写用例、跑用例——Appium 插件与 stub 直驱</a><time>2026.10.08</time></li><li><a href="/posts/app-testing-e2e-02-tool-selection/">APP自动化测试实践 E2E·02：工具选型——业界 E2E 方案对比与我们的选择</a><time>2026.10.07</time></li><li><a href="/posts/app-testing-e2e-01-concepts/">APP自动化测试实践 E2E·01：E2E 测试——从零讲透概念与核心机制</a><time>2026.10.06</time></li><li><a href="/posts/app-testing-stability-04-reporter-pipeline/">APP自动化测试实践 稳定性·04：从数据到结论——报告、判定与页面覆盖率</a><time>2026.10.05</time></li><li><a href="/posts/app-testing-stability-03-android-toolchain/">APP自动化测试实践 稳定性·03：Android 工具链——adb 怎么采集数据，Fastbot 怎么驱动 App</a><time>2026.10.04</time></li><li><a href="/posts/app-testing-stability-02-ios-toolchain/">APP自动化测试实践 稳定性·02：iOS 工具链——从 tidevice 到 CoreDevice 的工具演进</a><time>2026.10.03</time></li><li><a href="/posts/app-testing-stability-01-concepts/">APP自动化测试实践 稳定性·01：稳定性测试——概念与核心机制</a><time>2026.10.02</time></li><li><a href="/posts/app-testing-00-map/">APP自动化测试实践·00：APP 测试这件事——完整地图</a><time>2026.10.01</time></li></ul><h2>Tools</h2><ul><li><a href="/posts/cursor-structure-and-control/">Cursor-结构和控制是胜利之道</a><time>2025.07.04</time></li><li><a href="/posts/ios-cursor-setup/">iOS使用Cursor开发配置指南</a><time>2025.04.02</time></li><li><a href="/posts/xcuitest/">XCUITest iOS自动化UI测试框架</a><time>2022.02.28</time></li><li><a href="/posts/xcode-module-importing-failed/">module importing failed invalid pathname 问题解决</a><time>2021.09.09</time></li><li><a href="/posts/avplayer-bugs/">AVPlayer相关BUG记录</a><time>2021.08.25</time></li><li><a href="/posts/xcode-snippets-sync/">Xcode代码块云同步+本地安装脚本</a><time>2021.08.25</time></li><li><a href="/posts/app-proxy/">APP内部代理</a><time>2021.01.18</time></li></ul><h2>iOS</h2><ul><li><a href="/posts/web-vitals-fast-open/">基于Web Vitals的秒开优化调研</a><time>2025.05.09</time></li><li><a href="/posts/ios-i18n-dynamic/">iOS-i18n动态化思考</a><time>2025.03.27</time></li><li><a href="/posts/portrait-blur/">AI作业背景模糊实现技术方案</a><time>2024.11.29</time></li><li><a href="/posts/asr-optimization/">iOS端 ASR优化</a><time>2024.05.20</time></li><li><a href="/posts/s3-resumable-upload/">S3 大文件断点续传</a><time>2024.05</time></li><li><a href="/posts/ios-crash-types/">iOS Crash类型总结</a><time>2023.03.12</time></li><li><a href="/posts/ios-file-system/">iOS文件系统编程指南</a><time>2023.03.12</time></li><li><a href="/posts/ios-code-signing/">iOS签名机制</a><time>2022.11.05</time></li><li><a href="/posts/swiftui-intro/">SwiftUI 从入门到放弃</a><time>2022.07.06</time></li><li><a href="/posts/ios-web-open-app/">iOS 一键唤起APP方案参考</a><time>2021.12.06</time></li><li><a href="/posts/feed-gif-carousel/">iOS 如何做一个九宫格GIF播放器</a><time>2021.12.06</time></li><li><a href="/posts/ios-build-optimization-pods/">iOS编译优化方案探索与实践-组件篇</a><time>2021.09.18</time></li><li><a href="/posts/ios-ocr/">iOS-OCR实践</a><time>2021.08.31</time></li><li><a href="/posts/ios-grapheme-clusters/">iOS字符串安全截取及任意位置插入</a><time>2021.04.22</time></li><li><a href="/posts/ios-nscache/">NSCache</a><time>2021.04.20</time></li><li><a href="/posts/ios14-widgetkit/">一帖看透iOS14 小组件</a><time>2021.02.23</time></li><li><a href="/posts/ios-runloop/">runloop 学习笔记</a><time>2020.09.25</time></li><li><a href="/posts/ios-block/">__block 关键字探究</a><time>2020.09.23</time></li><li><a href="/posts/ios-gcd/">GCD相关知识学习笔记</a><time>2020.09.22</time></li></ul></nav>
+<script id="data" type="application/json">[{"id":"cheap-code-costly-decisions","t":"代码廉价了，决策没有：AI 时代的跨端协作重构","d":"2026.12.23","u":"/posts/cheap-code-costly-decisions/","g":"Agent","s":"AI 抹平了跨端改代码的门槛，靠摩擦维持的协作秩序随之失效；与其说服对方，不如让每个需求只有一个负责人，把各端的专业能力写成 agent 规则。","r":"14 分钟","n":4270},{"id":"superagent-goals","t":"节点住进一个 Claude：superagent 从派命令到派目标","d":"2026.12.19","u":"/posts/superagent-goals/","g":"Agent","s":"执行节点上常驻一个 Claude，主会话只派目标；权限请求先过规则、再过目标代理，最后才到我；节点脚本改成节点自己维护的工具，按内容哈希审批。","r":"17 分钟","n":5051,"f":1},{"id":"superagent-nodes","t":"给 superagent 接管局域网 Mac 集群：本地只留大脑，重活全丢给算力节点","d":"2026.12.15","u":"/posts/superagent-nodes/","g":"Agent","s":"把闲置 Mac 拧成一股算力集群，交由 superagent 统一调度。Release 构建、iOS 27 适配、Ad-Hoc 打包乃至受控的 Claude 自动改代码全部离机并行；私钥签名下发、人工把关推送、全链路 Trace 实时追踪。","r":"11 分钟","n":3376,"f":1},{"id":"personal-superagent","t":"个人 superagent 的思考与实践","d":"2026.11.18","u":"/posts/personal-superagent/","g":"Agent","s":"用常驻 Claude Code 会话接管线下缺陷修复链路：事件驱动唤醒、Slack 异步审批，以「薄 Agent + 厚护栏」把自动化落到日常研发。","r":"15 分钟","n":4622,"f":1},{"id":"app-testing-e2e-04-ai-drive-real-device","t":"APP自动化测试实践 E2E·04：让 AI 直接操作真机 App——注入式 stub 的思路与取舍","d":"2026.10.09","u":"/posts/app-testing-e2e-04-ai-drive-real-device/","g":"Testing","s":"让 AI 操作真机 App：为什么选了与业界主流不同的注入式 stub 方案，收益与踩坑。","r":"14 分钟","n":4330,"f":1,"se":"AI背景下的APP端自动化测试实践","si":9,"sn":9},{"id":"app-testing-e2e-03-llm-appium-plugin","t":"APP自动化测试实践 E2E·03：让大模型来写用例、跑用例——Appium 插件与 stub 直驱","d":"2026.10.08","u":"/posts/app-testing-e2e-03-llm-appium-plugin/","g":"Testing","s":"用大模型把录制、生成、回放、自愈串成 Claude Code 插件，并探索绕开 Appium 直接驱动 App。","r":"14 分钟","n":4329,"se":"AI背景下的APP端自动化测试实践","si":8,"sn":9},{"id":"app-testing-e2e-02-tool-selection","t":"APP自动化测试实践 E2E·02：工具选型——业界 E2E 方案对比与我们的选择","d":"2026.10.07","u":"/posts/app-testing-e2e-02-tool-selection/","g":"Testing","s":"逐个对比主流 E2E 工具，讲清 UMU 为什么最终落到 Appium。","r":"9 分钟","n":2693,"se":"AI背景下的APP端自动化测试实践","si":7,"sn":9},{"id":"app-testing-e2e-01-concepts","t":"APP自动化测试实践 E2E·01：E2E 测试——从零讲透概念与核心机制","d":"2026.10.06","u":"/posts/app-testing-e2e-01-concepts/","g":"Testing","s":"从零讲透 E2E 测试原理：进程外与进程内两种操作 App 的基本机制，以及坑在哪里。","r":"21 分钟","n":6441,"se":"AI背景下的APP端自动化测试实践","si":6,"sn":9},{"id":"app-testing-stability-04-reporter-pipeline","t":"APP自动化测试实践 稳定性·04：从数据到结论——报告、判定与页面覆盖率","d":"2026.10.05","u":"/posts/app-testing-stability-04-reporter-pipeline/","g":"Testing","s":"原始数据到报告、PASS/WARN/FAIL 判定、每晚自动跑，以及页面覆盖率从 13% 提上来的过程。","r":"15 分钟","n":4571,"se":"AI背景下的APP端自动化测试实践","si":5,"sn":9},{"id":"app-testing-stability-03-android-toolchain","t":"APP自动化测试实践 稳定性·03：Android 工具链——adb 怎么采集数据，Fastbot 怎么驱动 App","d":"2026.10.04","u":"/posts/app-testing-stability-03-android-toolchain/","g":"Testing","s":"Android 侧用 adb 采集数据、Fastbot 驱动 App，两端如何产出同一套报告。","r":"11 分钟","n":3252,"se":"AI背景下的APP端自动化测试实践","si":4,"sn":9},{"id":"app-testing-stability-02-ios-toolchain","t":"APP自动化测试实践 稳定性·02：iOS 工具链——从 tidevice 到 CoreDevice 的工具演进","d":"2026.10.03","u":"/posts/app-testing-stability-02-ios-toolchain/","g":"Testing","s":"不越狱驱动 iOS 真机、采集性能与崩溃：从 tidevice 失效到全面切换 CoreDevice。","r":"17 分钟","n":5137,"se":"AI背景下的APP端自动化测试实践","si":3,"sn":9},{"id":"app-testing-stability-01-concepts","t":"APP自动化测试实践 稳定性·01：稳定性测试——概念与核心机制","d":"2026.10.02","u":"/posts/app-testing-stability-01-concepts/","g":"Testing","s":"讲清 Crash、内存、FPS、Monkey、符号化等稳定性测试核心概念。","r":"12 分钟","n":3679,"se":"AI背景下的APP端自动化测试实践","si":2,"sn":9},{"id":"app-testing-00-map","t":"APP自动化测试实践·00：APP 测试这件事——完整地图","d":"2026.10.01","u":"/posts/app-testing-00-map/","g":"Testing","s":"系列开篇：APP 测试的完整坐标系，以及 UMU 移动端从零搭建稳定性与 E2E 自动化测试体系的全景。","r":"18 分钟","n":5254,"f":1,"se":"AI背景下的APP端自动化测试实践","si":1,"sn":9},{"id":"agent-05-prototype-to-production","t":"AI-Agent 白皮书 5 - Prototype to Production","d":"2025.12.23","u":"/posts/agent-05-prototype-to-production/","g":"Agent","s":"Agent 白皮书第五篇:从原型到生产,部署、扩缩容与运维的完整生命周期。","r":"39 分钟","n":11588,"se":"AI-Agent 白皮书","si":5,"sn":5},{"id":"agent-04-quality","t":"AI-Agent 白皮书 4 - Agent Quality","d":"2025.12.21","u":"/posts/agent-04-quality/","g":"Agent","s":"Agent 白皮书第四篇:智能体质量,评估与可观测性如何建立可信度。","r":"49 分钟","n":14776,"se":"AI-Agent 白皮书","si":4,"sn":5},{"id":"agent-03-context-engineering","t":"AI-Agent 白皮书 3 - Context Engineering: Sessions & Memory","d":"2025.12.20","u":"/posts/agent-03-context-engineering/","g":"Agent","s":"Agent 白皮书第三篇:上下文工程,会话与记忆如何让 Agent 有状态、懂用户。","r":"75 分钟","n":22580,"f":1,"se":"AI-Agent 白皮书","si":3,"sn":5},{"id":"agent-02-tools-mcp","t":"AI-Agent 白皮书 2 - Agent Tools & Interoperability with MCP","d":"2025.12.19","u":"/posts/agent-02-tools-mcp/","g":"Agent","s":"Agent 白皮书第二篇:工具调用与 MCP,让模型连接外部世界的互操作协议。","r":"52 分钟","n":15695,"se":"AI-Agent 白皮书","si":2,"sn":5},{"id":"agent-01-introduction","t":"AI-Agent 白皮书 1 - Introduction to Agents whitepaper","d":"2025.12.18","u":"/posts/agent-01-introduction/","g":"Agent","s":"Agent 白皮书中英对照第一篇:从预测式 AI 到自主 Agent 的演进与核心架构。","r":"61 分钟","n":18183,"se":"AI-Agent 白皮书","si":1,"sn":5},{"id":"cursor-structure-and-control","t":"Cursor-结构和控制是胜利之道","d":"2025.07.04","u":"/posts/cursor-structure-and-control/","g":"Tools","s":"用编程思维驾驭 Cursor:先搭结构、再给约束,让 AI 当助手而不是替身。","r":"6 分钟","n":1766},{"id":"web-vitals-fast-open","t":"基于Web Vitals的秒开优化调研","d":"2025.05.09","u":"/posts/web-vitals-fast-open/","g":"iOS","s":"以 Web Vitals 为指标,调研 App 内 H5 页面秒开的度量与优化手段。","r":"11 分钟","n":3416},{"id":"ios-cursor-setup","t":"iOS使用Cursor开发配置指南","d":"2025.04.02","u":"/posts/ios-cursor-setup/","g":"Tools","s":"从 Xcode 迁到 Cursor:Swift、SweetPad 等插件与编译运行配置全流程。","r":"3 分钟","n":1039},{"id":"ios-i18n-dynamic","t":"iOS-i18n动态化思考","d":"2025.03.27","u":"/posts/ios-i18n-dynamic/","g":"iOS","s":"支持 18+ 语言的教育 App:在系统 .strings 之上叠加动态 JSON 多语的设计与反思。","r":"4 分钟","n":1171},{"id":"portrait-blur","t":"AI作业背景模糊实现技术方案","d":"2024.11.29","u":"/posts/portrait-blur/","g":"iOS","s":"录制 AI 作业时的背景虚化:高斯模糊背景 + 人像分割合成,保护用户隐私。","r":"10 分钟","n":3093,"f":1},{"id":"asr-optimization","t":"iOS端 ASR优化","d":"2024.05.20","u":"/posts/asr-optimization/","g":"iOS","s":"AI 作业录制中实时语音转写的 iOS 端优化:稳定性、准确率与评分链路。","r":"7 分钟","n":1988},{"id":"s3-resumable-upload","t":"S3 大文件断点续传","d":"2024.05","u":"/posts/s3-resumable-upload/","g":"iOS","s":"把单文件上传改成分片续传:文件内容哈希做唯一标识,靠 NSURLSession 抗网络抖动。","r":"5 分钟","n":1580},{"id":"chatgpt-handbook","t":"ChatGPT使用技巧手册","d":"2024.01.15","u":"/posts/chatgpt-handbook/","g":"Agent","s":"ChatGPT 实用手册:Prompt 迭代方法论,以及代码重构、多语言与开发辅助场景。","r":"2 分钟","n":550},{"id":"ios-crash-types","t":"iOS Crash类型总结","d":"2023.03.12","u":"/posts/ios-crash-types/","g":"iOS","s":"iOS 崩溃分类总结:Objective-C Exception 与 Unix Signal 的常见类型与成因。","r":"6 分钟","n":1742},{"id":"ios-file-system","t":"iOS文件系统编程指南","d":"2023.03.12","u":"/posts/ios-file-system/","g":"iOS","s":"iOS 文件系统编程指南精读:APFS、沙盒目录结构与文件存取规范。","r":"11 分钟","n":3227},{"id":"ios-code-signing","t":"iOS签名机制","d":"2022.11.05","u":"/posts/ios-code-signing/","g":"iOS","s":"不只会配证书:从安全目标出发理解 iOS 签名机制的来龙去脉。","r":"7 分钟","n":1981},{"id":"swiftui-intro","t":"SwiftUI 从入门到放弃","d":"2022.07.06","u":"/posts/swiftui-intro/","g":"iOS","s":"SwiftUI 入门:声明式 UI 框架的基本概念、视图与布局方式。","r":"28 分钟","n":8342},{"id":"xcuitest","t":"XCUITest iOS自动化UI测试框架","d":"2022.02.28","u":"/posts/xcuitest/","g":"Tools","s":"XCUITest 入门:基于 XCTest 与 Accessibility 的 iOS UI 自动化测试。","r":"8 分钟","n":2303},{"id":"ios-web-open-app","t":"iOS 一键唤起APP方案参考","d":"2021.12.06","u":"/posts/ios-web-open-app/","g":"iOS","s":"H5 活动页一键唤起 App:URL Scheme、Universal Links 与下载引导方案对比。","r":"13 分钟","n":3777},{"id":"feed-gif-carousel","t":"iOS 如何做一个九宫格GIF播放器","d":"2021.12.06","u":"/posts/feed-gif-carousel/","g":"iOS","s":"九宫格 GIF 轮播播放器:多图循环播放与信息流内优先级调度的实现。","r":"14 分钟","n":4164},{"id":"ios-build-optimization-pods","t":"iOS编译优化方案探索与实践-组件篇","d":"2021.09.18","u":"/posts/ios-build-optimization-pods/","g":"iOS","s":"CocoaPods 组件二进制化:源码与二进制切换,缩短本地与 CI 全量编译时间。","r":"14 分钟","n":4138},{"id":"xcode-module-importing-failed","t":"module importing failed invalid pathname 问题解决","d":"2021.09.09","u":"/posts/xcode-module-importing-failed/","g":"Tools","s":"Xcode 控制台 \"module importing failed: invalid pathname\" 报错的原因与解法。","r":"3 分钟","n":791},{"id":"ios-ocr","t":"iOS-OCR实践","d":"2021.08.31","u":"/posts/ios-ocr/","g":"iOS","s":"免费 OCR 方案调研:Apple Vision 等方案的识别效果与接入成本对比。","r":"6 分钟","n":1772},{"id":"avplayer-bugs","t":"AVPlayer相关BUG记录","d":"2021.08.25","u":"/posts/avplayer-bugs/","g":"Tools","s":"AVPlayer 倍速被重置等问题的排查记录:缓冲恢复时手动 play() 带来的副作用。","r":"1 分钟","n":222},{"id":"xcode-snippets-sync","t":"Xcode代码块云同步+本地安装脚本","d":"2021.08.25","u":"/posts/xcode-snippets-sync/","g":"Tools","s":"把常用 Xcode 代码块放进私有仓库,用脚本一键下载合并,多机同步。","r":"2 分钟","n":630},{"id":"ios-grapheme-clusters","t":"iOS字符串安全截取及任意位置插入","d":"2021.04.22","u":"/posts/ios-grapheme-clusters/","g":"iOS","s":"一个 emoji 引发的光标错位:Unicode、UTF-16 与字素簇的区别。","r":"11 分钟","n":3404},{"id":"ios-nscache","t":"NSCache","d":"2021.04.20","u":"/posts/ios-nscache/","g":"iOS","s":"NSCache 精读:自动淘汰策略、线程安全,以及与 NSDictionary 的区别。","r":"3 分钟","n":874},{"id":"ios14-widgetkit","t":"一帖看透iOS14 小组件","d":"2021.02.23","u":"/posts/ios14-widgetkit/","g":"iOS","s":"一帖看透 iOS 14 小组件:WidgetKit 的结构、刷新机制与开发要点。","r":"15 分钟","n":4567},{"id":"app-proxy","t":"APP内部代理","d":"2021.01.18","u":"/posts/app-proxy/","g":"Tools","s":"不用每次去 Wi-Fi 设置里手动配代理:在 App 内部直接接管网络代理,抓包与日常使用两不误。","r":"3 分钟","n":773},{"id":"ios-runloop","t":"runloop 学习笔记","d":"2020.09.25","u":"/posts/ios-runloop/","g":"iOS","s":"从「RunLoop 和线程是什么关系」出发,梳理 RunLoop 的运行机制与应用。","r":"2 分钟","n":717},{"id":"ios-block","t":"__block 关键字探究","d":"2020.09.23","u":"/posts/ios-block/","g":"iOS","s":"从 __block 修饰符说起,拆解 Block 捕获变量的底层原理。","r":"6 分钟","n":1906},{"id":"ios-gcd","t":"GCD相关知识学习笔记","d":"2020.09.22","u":"/posts/ios-gcd/","g":"iOS","s":"写给未来自己的 GCD 速查:队列与任务的组合、死锁成因与预防。","r":"9 分钟","n":2757}]</script>
+<!-- 渲染阻塞:跨页过渡要在首帧就拍到完整的夜空(和飞来的那颗星),所以星图脚本必须先跑完 -->
+<script type="module" src="/stars.js" blocking="render"></script>
+</body></html>
